@@ -17,6 +17,7 @@ import { getStore } from "@/lib/store";
 import { ALL_PLATFORMS, type Platform } from "@/lib/store/types";
 
 export interface McpToolResponse {
+  [x: string]: unknown;
   content: Array<{ type: "text"; text: string }>;
   isError?: boolean;
 }

@@ -1,0 +1,497 @@
+"use client";
+
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  ExternalLink,
+  Loader2,
+  MessageSquare,
+  RefreshCw,
+  Send,
+} from "lucide-react";
+import type { Platform } from "@/lib/store/types";
+
+interface PostTargetView {
+  id: string;
+  platform: Platform;
+  remotePostId: string | null;
+  remoteUrl: string | null;
+  status: string;
+  errorMessage: string | null;
+}
+
+interface StudioPostView {
+  id: string;
+  title: string;
+  description: string;
+  hashtags: string[];
+  source: string;
+  status: string;
+  createdAt: string;
+  targets: PostTargetView[];
+}
+
+interface RemotePostView {
+  platform: Platform;
+  remotePostId: string;
+  title: string;
+  caption: string;
+  remoteUrl: string;
+  publishedAt: string;
+}
+
+interface CommentView {
+  id: string;
+  platform: Platform;
+  remotePostId: string;
+  authorName: string;
+  text: string;
+  publishedAt: string;
+}
+
+type SelectedItem =
+  | { kind: "studio"; post: StudioPostView }
+  | { kind: "remote"; post: RemotePostView };
+
+const PLATFORM_LABELS: Record<Platform, string> = {
+  youtube: "YouTube Shorts",
+  instagram: "Instagram Reels",
+  facebook: "Facebook Reels",
+  tiktok: "TikTok",
+};
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function PostsWorkspace() {
+  const [posts, setPosts] = useState<StudioPostView[]>([]);
+  const [remotePosts, setRemotePosts] = useState<RemotePostView[]>([]);
+  const [includeRemote, setIncludeRemote] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<SelectedItem | null>(null);
+
+  const [comments, setComments] = useState<CommentView[]>([]);
+  const [commentNotes, setCommentNotes] = useState<Partial<Record<Platform, string>>>({});
+  const [loadingComments, setLoadingComments] = useState(false);
+
+  const [commentText, setCommentText] = useState("");
+  const [commentPlatforms, setCommentPlatforms] = useState<Platform[]>([]);
+  const [postingComment, setPostingComment] = useState(false);
+  const [commentFeedback, setCommentFeedback] = useState<string | null>(null);
+
+  const loadPosts = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `/api/v1/posts?include_remote=${includeRemote ? "true" : "false"}`,
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        posts: StudioPostView[];
+        remotePosts: RemotePostView[];
+      };
+      setPosts(data.posts);
+      setRemotePosts(data.remotePosts);
+      setSelected((prev) => {
+        if (prev) return prev;
+        if (data.posts[0]) return { kind: "studio", post: data.posts[0] };
+        if (data.remotePosts[0])
+          return { kind: "remote", post: data.remotePosts[0] };
+        return null;
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [includeRemote]);
+
+  useEffect(() => {
+    void loadPosts();
+  }, [loadPosts]);
+
+  const loadComments = useCallback(async (item: SelectedItem | null) => {
+    if (!item) {
+      setComments([]);
+      setCommentNotes({});
+      return;
+    }
+    setLoadingComments(true);
+    setCommentFeedback(null);
+    try {
+      const params = new URLSearchParams();
+      if (item.kind === "studio") {
+        params.set("postId", item.post.id);
+        setCommentPlatforms(
+          item.post.targets
+            .filter((t) => t.remotePostId && t.platform !== "tiktok")
+            .map((t) => t.platform),
+        );
+      } else {
+        params.set("platform", item.post.platform);
+        params.set("remotePostId", item.post.remotePostId);
+        setCommentPlatforms(
+          item.post.platform === "tiktok" ? [] : [item.post.platform],
+        );
+      }
+      const res = await fetch(`/api/v1/comments?${params.toString()}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        comments: CommentView[];
+        notes: Partial<Record<Platform, string>>;
+      };
+      setComments(data.comments);
+      setCommentNotes(data.notes ?? {});
+    } finally {
+      setLoadingComments(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadComments(selected);
+  }, [selected, loadComments]);
+
+  async function handlePostComment(e: FormEvent) {
+    e.preventDefault();
+    if (!selected || !commentText.trim()) return;
+    setPostingComment(true);
+    setCommentFeedback(null);
+    try {
+      const body =
+        selected.kind === "studio"
+          ? {
+              postId: selected.post.id,
+              platforms: commentPlatforms,
+              text: commentText.trim(),
+            }
+          : {
+              platform: selected.post.platform,
+              remotePostId: selected.post.remotePostId,
+              text: commentText.trim(),
+            };
+
+      const res = await fetch("/api/v1/comments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = (await res.json()) as {
+        results?: Array<{
+          platform: Platform;
+          supported: boolean;
+          errorMessage?: string;
+        }>;
+        error?: string;
+      };
+      if (!res.ok) {
+        setCommentFeedback(data.error || "Failed to post comment");
+        return;
+      }
+      const issues = (data.results ?? []).filter(
+        (r) => !r.supported || r.errorMessage,
+      );
+      if (issues.length > 0) {
+        setCommentFeedback(
+          issues.map((i) => `${PLATFORM_LABELS[i.platform]}: ${i.errorMessage}`).join(" · "),
+        );
+      } else {
+        setCommentText("");
+        setCommentFeedback("Comment posted");
+      }
+      await loadComments(selected);
+    } finally {
+      setPostingComment(false);
+    }
+  }
+
+  return (
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {/* Left: Unified post list */}
+      <div className="space-y-4 lg:col-span-5">
+        <div className="flex items-center justify-between">
+          <label className="flex items-center gap-2 text-[13px] text-[#a1a1a6]">
+            <input
+              type="checkbox"
+              checked={includeRemote}
+              onChange={(e) => setIncludeRemote(e.target.checked)}
+              className="h-4 w-4 accent-[#e57c3a]"
+            />
+            <span>Include live platform posts</span>
+          </label>
+          <button
+            type="button"
+            onClick={() => void loadPosts()}
+            className="flex h-8 items-center gap-1.5 rounded-[8px] border border-[rgba(237,237,237,0.08)] bg-[#19191b] px-3 text-[12px] text-[#a1a1a6] hover:text-[#ededed]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+            <span>Refresh</span>
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="flex h-40 items-center justify-center rounded-[14px] border border-[rgba(237,237,237,0.08)] bg-[#19191b] text-[13px] text-[#85858b]">
+            Loading posts
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {posts.map((post) => {
+              const isSelected =
+                selected?.kind === "studio" && selected.post.id === post.id;
+              return (
+                <button
+                  key={post.id}
+                  type="button"
+                  onClick={() => setSelected({ kind: "studio", post })}
+                  className={`w-full rounded-[12px] border p-4 text-left transition-colors duration-150 ${
+                    isSelected
+                      ? "border-[#e57c3a]/60 bg-[#232325]"
+                      : "border-[rgba(237,237,237,0.08)] bg-[#19191b] hover:bg-[#1e1e21]"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="truncate text-[14px] font-medium text-[#ededed]">
+                        {post.title || post.description || "Untitled Reel"}
+                      </div>
+                      <div className="mt-1 font-mono-tabular text-[12px] text-[#85858b]">
+                        {formatDate(post.createdAt)} · {post.source}
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-mono-tabular text-[11px] text-[#a1a1a6]">
+                      {post.status.replace("_", " ")}
+                    </span>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {post.targets.map((t) => (
+                      <span
+                        key={t.id}
+                        className="inline-flex items-center gap-1.5 rounded-[6px] border border-[rgba(237,237,237,0.08)] bg-[#141415] px-2 py-0.5 text-[11px] text-[#a1a1a6]"
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            t.status === "published"
+                              ? "bg-[#4cc38a]"
+                              : t.status === "inbox_draft"
+                                ? "bg-[#e5a93a]"
+                                : t.status === "failed"
+                                  ? "bg-[#e5484d]"
+                                  : "bg-[#e57c3a]"
+                          }`}
+                        />
+                        <span>{PLATFORM_LABELS[t.platform]}</span>
+                      </span>
+                    ))}
+                  </div>
+                </button>
+              );
+            })}
+
+            {remotePosts.length > 0 ? (
+              <div className="pt-2">
+                <div className="mb-2 text-[12px] text-[#85858b]">
+                  Fetched from connected channels
+                </div>
+                <div className="space-y-2">
+                  {remotePosts.map((rp) => {
+                    const isSelected =
+                      selected?.kind === "remote" &&
+                      selected.post.remotePostId === rp.remotePostId &&
+                      selected.post.platform === rp.platform;
+                    return (
+                      <button
+                        key={`${rp.platform}:${rp.remotePostId}`}
+                        type="button"
+                        onClick={() => setSelected({ kind: "remote", post: rp })}
+                        className={`w-full rounded-[12px] border p-3.5 text-left transition-colors duration-150 ${
+                          isSelected
+                            ? "border-[#e57c3a]/60 bg-[#232325]"
+                            : "border-[rgba(237,237,237,0.08)] bg-[#19191b] hover:bg-[#1e1e21]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[13px] font-medium text-[#ededed]">
+                            {rp.title}
+                          </span>
+                          <span className="shrink-0 font-mono-tabular text-[11px] text-[#85858b]">
+                            {PLATFORM_LABELS[rp.platform]}
+                          </span>
+                        </div>
+                        <div className="mt-1 font-mono-tabular text-[11px] text-[#85858b]">
+                          {formatDate(rp.publishedAt)}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      {/* Right: Comments inspector & composer */}
+      <div className="rounded-[16px] border border-[rgba(237,237,237,0.08)] bg-[#19191b] p-5 lg:col-span-7">
+        {selected ? (
+          <div className="flex h-full flex-col">
+            <div className="border-b border-[rgba(237,237,237,0.08)] pb-4">
+              <h2 className="text-[16px] font-medium text-[#ededed]">
+                {selected.kind === "studio"
+                  ? selected.post.title || selected.post.description
+                  : selected.post.title}
+              </h2>
+              <div className="mt-2 flex flex-wrap gap-3 text-[12px]">
+                {selected.kind === "studio" ? (
+                  selected.post.targets.map((t) =>
+                    t.remoteUrl ? (
+                      <a
+                        key={t.id}
+                        href={t.remoteUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-[#a1a1a6] hover:text-[#ededed]"
+                      >
+                        <span>{PLATFORM_LABELS[t.platform]}</span>
+                        <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
+                      </a>
+                    ) : null,
+                  )
+                ) : (
+                  <a
+                    href={selected.post.remoteUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[#a1a1a6] hover:text-[#ededed]"
+                  >
+                    <span>Open on {PLATFORM_LABELS[selected.post.platform]}</span>
+                    <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
+                  </a>
+                )}
+              </div>
+            </div>
+
+            {/* Platform capability notes (e.g. TikTok) */}
+            {Object.entries(commentNotes).map(([plat, note]) => (
+              <div
+                key={plat}
+                className="mt-4 rounded-[8px] border border-[#e5a93a]/30 bg-[#141415] px-3 py-2 text-[12px] text-[#e5a93a]"
+              >
+                {PLATFORM_LABELS[plat as Platform]}: {note}
+              </div>
+            ))}
+
+            {/* Comments list */}
+            <div className="my-4 flex-1 space-y-2.5 overflow-y-auto">
+              {loadingComments ? (
+                <div className="flex h-32 items-center justify-center text-[13px] text-[#85858b]">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" strokeWidth={1.5} />
+                  Loading comments
+                </div>
+              ) : comments.length === 0 ? (
+                <div className="flex h-32 flex-col items-center justify-center text-[13px] text-[#85858b]">
+                  <MessageSquare className="mb-2 h-4 w-4" strokeWidth={1.5} />
+                  <span>No comments yet on this post</span>
+                </div>
+              ) : (
+                comments.map((c) => (
+                  <div
+                    key={`${c.platform}:${c.id}`}
+                    className="rounded-[10px] border border-[rgba(237,237,237,0.06)] bg-[#141415] px-3.5 py-2.5"
+                  >
+                    <div className="flex items-center justify-between text-[12px]">
+                      <span className="font-medium text-[#ededed]">
+                        {c.authorName}
+                      </span>
+                      <span className="font-mono-tabular text-[#85858b]">
+                        {PLATFORM_LABELS[c.platform]} · {formatDate(c.publishedAt)}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[13px] leading-5 text-[#a1a1a6]">
+                      {c.text}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Comment composer */}
+            <form
+              onSubmit={handlePostComment}
+              className="space-y-3 border-t border-[rgba(237,237,237,0.08)] pt-4"
+            >
+              {selected.kind === "studio" ? (
+                <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                  <span className="text-[#85858b]">Post comment to:</span>
+                  {selected.post.targets
+                    .filter((t) => t.remotePostId)
+                    .map((t) => {
+                      const isTikTok = t.platform === "tiktok";
+                      const active = commentPlatforms.includes(t.platform);
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          disabled={isTikTok}
+                          onClick={() =>
+                            setCommentPlatforms((prev) =>
+                              prev.includes(t.platform)
+                                ? prev.filter((p) => p !== t.platform)
+                                : [...prev, t.platform],
+                            )
+                          }
+                          className={`rounded-[6px] border px-2.5 py-1 transition-colors duration-150 ${
+                            isTikTok
+                              ? "cursor-not-allowed border-[rgba(237,237,237,0.06)] text-[#85858b]/60"
+                              : active
+                                ? "border-[#e57c3a]/60 bg-[#232325] text-[#ededed]"
+                                : "border-[rgba(237,237,237,0.08)] text-[#a1a1a6]"
+                          }`}
+                        >
+                          {PLATFORM_LABELS[t.platform]}
+                          {isTikTok ? " (API unsupported)" : ""}
+                        </button>
+                      );
+                    })}
+                </div>
+              ) : null}
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  placeholder="Write a comment or pinned reply"
+                  className="h-10 flex-1 rounded-[8px] border border-[rgba(237,237,237,0.08)] bg-[#232325] px-3 text-[13px] text-[#ededed] placeholder-[#85858b]"
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    postingComment ||
+                    !commentText.trim() ||
+                    commentPlatforms.length === 0
+                  }
+                  className="inline-flex h-10 items-center gap-2 rounded-[8px] bg-[#ededed] px-4 text-[13px] font-medium text-[#141415] transition-colors duration-150 hover:bg-white disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>{postingComment ? "Sending" : "Comment"}</span>
+                </button>
+              </div>
+
+              {commentFeedback ? (
+                <p className="text-[12px] text-[#a1a1a6]">{commentFeedback}</p>
+              ) : null}
+            </form>
+          </div>
+        ) : (
+          <div className="flex h-64 items-center justify-center text-[13px] text-[#85858b]">
+            Select a Reel to inspect and post comments
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
