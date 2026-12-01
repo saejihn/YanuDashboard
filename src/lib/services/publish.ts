@@ -1,0 +1,359 @@
+import { decryptToken, encryptToken } from "@/lib/crypto";
+import { deleteStagedMedia, validatePublicVideoUrl } from "@/lib/media/s3";
+import { getPlatformAdapter } from "@/lib/platforms";
+import {
+  formatPostForPlatform,
+  type PlatformOverride,
+} from "@/lib/platforms/formatter";
+import type { PlatformAdapter } from "@/lib/platforms/types";
+import { getStore } from "@/lib/store";
+import {
+  PRIMARY_PLATFORMS,
+  type Platform,
+  type PlatformAccountRecord,
+  type PostSource,
+  type PostStatus,
+  type PostTargetRecord,
+  type PostWithDetails,
+} from "@/lib/store/types";
+
+export interface CreatePublishInput {
+  mediaAssetId?: string;
+  videoUrl?: string;
+  filename?: string;
+  title?: string;
+  description: string;
+  hashtags: string[];
+  platforms?: Platform[];
+  overrides?: Partial<Record<Platform, PlatformOverride>>;
+  source?: PostSource;
+  publish?: boolean;
+}
+
+export interface ExecutionOptions {
+  adapterOverride?: (platform: Platform) => PlatformAdapter | undefined;
+  onCleanupMedia?: (storageKey: string) => Promise<void>;
+}
+
+const TERMINAL_TARGET_STATUSES = new Set([
+  "published",
+  "inbox_draft",
+  "failed",
+]);
+
+function computeAggregatePostStatus(targets: PostTargetRecord[]): PostStatus {
+  if (targets.length === 0) return "draft";
+  const hasInFlight = targets.some(
+    (t) =>
+      t.status === "pending" ||
+      t.status === "uploading" ||
+      t.status === "processing",
+  );
+  if (hasInFlight) return "publishing";
+
+  const succeeded = targets.filter(
+    (t) => t.status === "published" || t.status === "inbox_draft",
+  ).length;
+  const failed = targets.filter((t) => t.status === "failed").length;
+
+  if (succeeded > 0 && failed > 0) return "partial_failure";
+  if (failed === targets.length) return "failed";
+  return "published";
+}
+
+export async function ensureFreshAccountToken(
+  account: PlatformAccountRecord,
+  adapter: PlatformAdapter,
+): Promise<PlatformAccountRecord> {
+  const needsRefresh =
+    account.tokenExpiresAt &&
+    account.tokenExpiresAt.getTime() < Date.now() + 5 * 60 * 1000 &&
+    account.refreshTokenEnc &&
+    adapter.refreshToken;
+
+  if (!needsRefresh) return account;
+
+  try {
+    const refreshToken = decryptToken(account.refreshTokenEnc!);
+    const refreshed = await adapter.refreshToken!(refreshToken);
+    const store = getStore();
+    return await store.upsertPlatformAccount({
+      platform: account.platform,
+      accountExternalId: account.accountExternalId,
+      displayName: account.displayName,
+      handle: account.handle,
+      avatarUrl: account.avatarUrl,
+      accessTokenEnc: encryptToken(refreshed.accessToken),
+      refreshTokenEnc: refreshed.refreshToken
+        ? encryptToken(refreshed.refreshToken)
+        : account.refreshTokenEnc,
+      tokenExpiresAt: refreshed.expiresInSec
+        ? new Date(Date.now() + refreshed.expiresInSec * 1000)
+        : account.tokenExpiresAt,
+      scopes: account.scopes,
+      metadata: account.metadata,
+      status: "connected",
+    });
+  } catch {
+    return account;
+  }
+}
+
+async function maybeCleanupStagedMedia(
+  post: PostWithDetails,
+  onCleanupMedia?: (storageKey: string) => Promise<void>,
+): Promise<void> {
+  if (!post.media?.storageKey || post.media.cleanedUpAt) return;
+  const allTerminal =
+    post.targets.length > 0 &&
+    post.targets.every((t) => TERMINAL_TARGET_STATUSES.has(t.status));
+  if (!allTerminal) return;
+
+  const cleanup = onCleanupMedia ?? deleteStagedMedia;
+  try {
+    await cleanup(post.media.storageKey);
+    await getStore().markMediaAssetCleanedUp(post.media.id);
+  } catch {
+    // Cleanup is best-effort and must not fail the publish status response.
+  }
+}
+
+export async function createAndStartPublish(
+  input: CreatePublishInput,
+): Promise<PostWithDetails> {
+  const store = getStore();
+
+  let mediaAssetId = input.mediaAssetId;
+  if (!mediaAssetId) {
+    if (!input.videoUrl) {
+      throw new Error("Either mediaAssetId or videoUrl is required");
+    }
+    const validUrl = validatePublicVideoUrl(input.videoUrl);
+    const createdMedia = await store.createMediaAsset({
+      filename: input.filename || "reel.mp4",
+      mimeType: "video/mp4",
+      sizeBytes: 0,
+      durationSec: null,
+      width: 1080,
+      height: 1920,
+      storageKey: null,
+      publicUrl: validUrl,
+      thumbnailUrl: null,
+    });
+    mediaAssetId = createdMedia.id;
+  }
+
+  const accounts = await store.listPlatformAccounts();
+  const accountByPlatform = new Map(accounts.map((a) => [a.platform, a]));
+
+  const requestedPlatforms: Platform[] =
+    input.platforms && input.platforms.length > 0
+      ? input.platforms
+      : PRIMARY_PLATFORMS.filter((p) => accountByPlatform.has(p));
+
+  const isPublish = input.publish !== false;
+  const initialPostStatus: PostStatus = isPublish ? "publishing" : "draft";
+
+  const targetInputs = requestedPlatforms.map((platform) => {
+    const account = accountByPlatform.get(platform) ?? null;
+    if (!account && isPublish) {
+      return {
+        platform,
+        platformAccountId: null,
+        status: "failed" as const,
+        remotePostId: null,
+        remoteUrl: null,
+        errorMessage: `No ${platform} account connected`,
+      };
+    }
+    return {
+      platform,
+      platformAccountId: account?.id ?? null,
+      status: "pending" as const,
+      remotePostId: null,
+      remoteUrl: null,
+      errorMessage: null,
+    };
+  });
+
+  return store.createPostWithTargets(
+    {
+      mediaAssetId,
+      title: input.title ?? "",
+      description: input.description,
+      hashtags: input.hashtags,
+      platformOverrides: (input.overrides ?? {}) as Record<
+        string,
+        Record<string, unknown>
+      >,
+      source: input.source ?? "web",
+      status: initialPostStatus,
+    },
+    targetInputs,
+  );
+}
+
+export async function executePostTargets(
+  postId: string,
+  opts?: ExecutionOptions,
+): Promise<PostWithDetails | null> {
+  const store = getStore();
+  const post = await store.getPostWithTargets(postId);
+  if (!post || !post.media) return post;
+
+  const accounts = await store.listPlatformAccounts();
+  const accountByPlatform = new Map(accounts.map((a) => [a.platform, a]));
+
+  const pendingTargets = post.targets.filter((t) => t.status === "pending");
+
+  await Promise.all(
+    pendingTargets.map(async (target) => {
+      const account = accountByPlatform.get(target.platform);
+      if (!account) {
+        await store.updatePostTarget(target.id, {
+          status: "failed",
+          errorMessage: `No ${target.platform} account connected`,
+        });
+        return;
+      }
+
+      await store.updatePostTarget(target.id, { status: "uploading" });
+      const adapter =
+        opts?.adapterOverride?.(target.platform) ??
+        getPlatformAdapter(target.platform);
+
+      try {
+        const freshAccount = await ensureFreshAccountToken(account, adapter);
+        const formatted = formatPostForPlatform(target.platform, {
+          title: post.title,
+          description: post.description,
+          hashtags: post.hashtags,
+          overrides: post.platformOverrides as Partial<
+            Record<Platform, PlatformOverride>
+          >,
+        });
+
+        const result = await adapter.publishReel(
+          freshAccount,
+          post.media!,
+          formatted,
+        );
+
+        await store.updatePostTarget(target.id, {
+          status: result.status,
+          remotePostId: result.remotePostId,
+          remoteUrl: result.remoteUrl,
+          errorMessage: result.errorMessage ?? null,
+          publishedAt:
+            result.status === "published" || result.status === "inbox_draft"
+              ? new Date()
+              : null,
+        });
+      } catch (err) {
+        await store.updatePostTarget(target.id, {
+          status: "failed",
+          errorMessage:
+            err instanceof Error ? err.message : "Unexpected publish error",
+        });
+      }
+    }),
+  );
+
+  const updated = await store.getPostWithTargets(postId);
+  if (!updated) return null;
+
+  const nextStatus = computeAggregatePostStatus(updated.targets);
+  await store.updatePostStatus(postId, nextStatus);
+  const finalPost = await store.getPostWithTargets(postId);
+  if (finalPost) {
+    await maybeCleanupStagedMedia(finalPost, opts?.onCleanupMedia);
+  }
+  return store.getPostWithTargets(postId);
+}
+
+export async function pollAndAdvancePostStatus(
+  postId: string,
+  opts?: ExecutionOptions,
+): Promise<PostWithDetails | null> {
+  const store = getStore();
+  const post = await store.getPostWithTargets(postId);
+  if (!post) return null;
+
+  const processingTargets = post.targets.filter(
+    (t) => t.status === "processing" && t.remotePostId,
+  );
+  if (processingTargets.length === 0) {
+    await maybeCleanupStagedMedia(post, opts?.onCleanupMedia);
+    return store.getPostWithTargets(postId);
+  }
+
+  const accounts = await store.listPlatformAccounts();
+  const accountByPlatform = new Map(accounts.map((a) => [a.platform, a]));
+
+  await Promise.all(
+    processingTargets.map(async (target) => {
+      const account = accountByPlatform.get(target.platform);
+      if (!account || !target.remotePostId) return;
+      const adapter =
+        opts?.adapterOverride?.(target.platform) ??
+        getPlatformAdapter(target.platform);
+      if (!adapter.checkPublishStatus) return;
+
+      try {
+        const freshAccount = await ensureFreshAccountToken(account, adapter);
+        const checked = await adapter.checkPublishStatus(
+          freshAccount,
+          target.remotePostId,
+        );
+        await store.updatePostTarget(target.id, {
+          status: checked.status,
+          remotePostId: checked.remotePostId ?? target.remotePostId,
+          remoteUrl: checked.remoteUrl ?? target.remoteUrl,
+          errorMessage: checked.errorMessage ?? null,
+          publishedAt:
+            checked.status === "published" ? new Date() : target.publishedAt,
+        });
+      } catch (err) {
+        await store.updatePostTarget(target.id, {
+          status: "failed",
+          errorMessage:
+            err instanceof Error ? err.message : "Status poll failed",
+        });
+      }
+    }),
+  );
+
+  const refreshed = await store.getPostWithTargets(postId);
+  if (!refreshed) return null;
+
+  const nextStatus = computeAggregatePostStatus(refreshed.targets);
+  if (nextStatus !== refreshed.status) {
+    await store.updatePostStatus(postId, nextStatus);
+  }
+
+  const settled = await store.getPostWithTargets(postId);
+  if (settled) {
+    await maybeCleanupStagedMedia(settled, opts?.onCleanupMedia);
+  }
+  return store.getPostWithTargets(postId);
+}
+
+export async function retryPostTarget(
+  postId: string,
+  platform: Platform,
+  opts?: ExecutionOptions,
+): Promise<PostWithDetails | null> {
+  const store = getStore();
+  const post = await store.getPostWithTargets(postId);
+  if (!post) return null;
+  const target = post.targets.find((t) => t.platform === platform);
+  if (!target) {
+    throw new Error(`Platform ${platform} is not a target on post ${postId}`);
+  }
+  await store.updatePostTarget(target.id, {
+    status: "pending",
+    errorMessage: null,
+  });
+  await store.updatePostStatus(postId, "publishing");
+  return executePostTargets(postId, opts);
+}
