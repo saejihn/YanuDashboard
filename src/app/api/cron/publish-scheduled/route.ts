@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { authorizeRequest } from "@/lib/api-guard";
 import { getEnv } from "@/lib/env";
-import { processDueScheduledTargets } from "@/lib/services/publish";
+import {
+  advanceProcessingPosts,
+  processDueScheduledTargets,
+} from "@/lib/services/publish";
 
 async function isAuthorizedCronRequest(req: Request): Promise<boolean> {
   const { cronSecret } = getEnv();
@@ -20,9 +23,11 @@ async function handleDispatch(req: Request) {
   }
 
   const result = await processDueScheduledTargets();
+  const advancedPostIds = await advanceProcessingPosts();
   return NextResponse.json({
     ok: true,
     ...result,
+    advancedPostIds,
     checkedAt: new Date().toISOString(),
   });
 }

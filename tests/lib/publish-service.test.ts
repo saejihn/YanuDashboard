@@ -5,6 +5,7 @@ import path from "node:path";
 import { LocalDemoStore } from "@/lib/store/local-demo";
 import { setStoreForTesting } from "@/lib/store";
 import {
+  advanceProcessingPosts,
   createAndStartPublish,
   executePostTargets,
   pollAndAdvancePostStatus,
@@ -132,6 +133,36 @@ describe("publish service", () => {
     });
     expect(afterSecondPoll?.status).toBe("published");
     expect(cleanupSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("advanceProcessingPosts finishes Instagram containers nobody polled", async () => {
+    const store = setupDemoStore();
+    const media = await store.createMediaAsset({
+      filename: "cron.mp4",
+      mimeType: "video/mp4",
+      sizeBytes: 1024,
+      durationSec: 10,
+      width: 1080,
+      height: 1920,
+      storageKey: "reels/cron.mp4",
+      publicUrl: "https://cdn.example.com/reels/cron.mp4",
+      thumbnailUrl: null,
+    });
+    const created = await createAndStartPublish({
+      mediaAssetId: media.id,
+      title: "Cron advance",
+      description: "",
+      hashtags: [],
+      platforms: ["instagram"],
+      source: "mcp",
+    });
+    await executePostTargets(created.id, { onCleanupMedia: async () => {} });
+
+    const advanced = await advanceProcessingPosts({ onCleanupMedia: async () => {} });
+    expect(advanced).toEqual([created.id]);
+    const after = await store.getPostWithTargets(created.id);
+    expect(after?.targets[0].status).toBe("published");
+    expect(await advanceProcessingPosts()).toEqual([]);
   });
 
   it("supports per-platform scheduling, retains staged media until due, and dispatches due targets", async () => {

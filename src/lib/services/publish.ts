@@ -438,6 +438,21 @@ export async function processDueScheduledTargets(
   };
 }
 
+// Instagram containers only publish when polled; the cron polls so posts finish even if nobody watches them.
+// shortcut: only scans the 50 most recent posts, upgrade to a store query if backlogs ever exceed that.
+export async function advanceProcessingPosts(
+  opts?: ExecutionOptions,
+): Promise<string[]> {
+  const recent = await getStore().listPostsWithTargets(50);
+  const inFlight = recent.filter((p) =>
+    p.targets.some((t) => t.status === "processing"),
+  );
+  for (const post of inFlight) {
+    await pollAndAdvancePostStatus(post.id, opts);
+  }
+  return inFlight.map((p) => p.id);
+}
+
 export async function retryPostTarget(
   postId: string,
   platform: Platform,
