@@ -288,34 +288,47 @@ export const youtubeAdapter: PlatformAdapter = {
     account: PlatformAccountRecord,
     limit = 10,
   ): Promise<RemotePost[]> {
-    const accessToken = decryptToken(account.accessTokenEnc);
-    const res = await fetch(
-      `https://www.googleapis.com/youtube/v3/search?part=snippet&forMine=true&type=video&order=date&maxResults=${Math.min(limit, 50)}`,
-      { headers: { authorization: `Bearer ${accessToken}` } },
+    // Uploads playlist costs 1 unit per call; search.list costs 100, which the cron would exhaust.
+    const channel = await ytFetch(account, `${YT_API}/channels?part=contentDetails&mine=true`);
+    if (!channel.ok) return [];
+    const channelJson = (await channel.json()) as {
+      items?: Array<{ contentDetails?: { relatedPlaylists?: { uploads?: string } } }>;
+    };
+    const uploads = channelJson.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+    if (!uploads) return [];
+    const res = await ytFetch(
+      account,
+      `${YT_API}/playlistItems?part=snippet,contentDetails&playlistId=${encodeURIComponent(uploads)}&maxResults=${Math.min(limit, 50)}`,
     );
     if (!res.ok) return [];
     const json = (await res.json()) as {
       items?: Array<{
-        id?: { videoId?: string };
         snippet?: {
           title?: string;
           description?: string;
           publishedAt?: string;
           thumbnails?: { medium?: { url?: string } };
         };
+        contentDetails?: { videoId?: string; videoPublishedAt?: string };
       }>;
     };
     return (json.items ?? [])
-      .filter((item) => item.id?.videoId)
-      .map((item) => ({
-        platform: "youtube",
-        remotePostId: item.id!.videoId!,
-        title: item.snippet?.title ?? "Untitled Short",
-        caption: item.snippet?.description ?? "",
-        remoteUrl: `https://youtube.com/shorts/${item.id!.videoId!}`,
-        thumbnailUrl: item.snippet?.thumbnails?.medium?.url ?? null,
-        publishedAt: item.snippet?.publishedAt ?? new Date().toISOString(),
-      }));
+      .filter((item) => item.contentDetails?.videoId)
+      .map((item) => {
+        const videoId = item.contentDetails!.videoId!;
+        return {
+          platform: "youtube" as const,
+          remotePostId: videoId,
+          title: item.snippet?.title ?? "Untitled Short",
+          caption: item.snippet?.description ?? "",
+          remoteUrl: `https://youtube.com/shorts/${videoId}`,
+          thumbnailUrl: item.snippet?.thumbnails?.medium?.url ?? null,
+          publishedAt:
+            item.contentDetails?.videoPublishedAt ??
+            item.snippet?.publishedAt ??
+            new Date().toISOString(),
+        };
+      });
   },
 
   async listComments(

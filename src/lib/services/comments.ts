@@ -10,10 +10,20 @@ import type {
 import { getStore } from "@/lib/store";
 import type { Platform, PostWithDetails } from "@/lib/store/types";
 import { ensureFreshAccountToken } from "./publish";
+import { discoverExternalVideos } from "./sync";
+
+export type TrackedRemotePost = RemotePost & {
+  status: "live" | "removed";
+  removedAt: string | null;
+};
+
+// shortcut: per-instance memory, so a cold serverless start rediscovers once; the cron also discovers.
+let lastDiscoveryAt = 0;
+const DISCOVERY_INTERVAL_MS = 15 * 60_000;
 
 export async function listUnifiedPosts(includeRemote = true): Promise<{
   posts: PostWithDetails[];
-  remotePosts: RemotePost[];
+  remotePosts: TrackedRemotePost[];
 }> {
   const store = getStore();
   const posts = await store.listPostsWithTargets(30);
@@ -21,9 +31,11 @@ export async function listUnifiedPosts(includeRemote = true): Promise<{
     return { posts, remotePosts: [] };
   }
 
-  const accounts = (await store.listPlatformAccounts()).filter(
-    isEffectiveAccountForPlatform,
-  );
+  if (Date.now() - lastDiscoveryAt > DISCOVERY_INTERVAL_MS) {
+    lastDiscoveryAt = Date.now();
+    await discoverExternalVideos();
+  }
+
   const knownRemoteIds = new Set(
     posts.flatMap((p) =>
       p.targets
@@ -31,26 +43,20 @@ export async function listUnifiedPosts(includeRemote = true): Promise<{
         .map((t) => `${t.platform}:${t.remotePostId}`),
     ),
   );
-
-  const fetched = await Promise.all(
-    accounts.map(async (account) => {
-      try {
-        const adapter = getPlatformAdapter(account.platform);
-        const fresh = await ensureFreshAccountToken(account, adapter);
-        return await adapter.listRecentPosts(fresh, 10);
-      } catch {
-        return [] as RemotePost[];
-      }
-    }),
-  );
-
-  const remotePosts = fetched
-    .flat()
-    .filter((item) => !knownRemoteIds.has(`${item.platform}:${item.remotePostId}`))
-    .sort(
-      (a, b) =>
-        new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
-    );
+  const tracked = await store.listTrackedVideos({ includeRemoved: true });
+  const remotePosts = tracked
+    .filter((v) => !knownRemoteIds.has(`${v.platform}:${v.remotePostId}`))
+    .map((v) => ({
+      platform: v.platform,
+      remotePostId: v.remotePostId,
+      title: v.title,
+      caption: v.caption,
+      remoteUrl: v.remoteUrl,
+      thumbnailUrl: v.thumbnailUrl,
+      publishedAt: v.publishedAt.toISOString(),
+      status: v.status,
+      removedAt: v.removedAt?.toISOString() ?? null,
+    }));
 
   return { posts, remotePosts };
 }
@@ -144,7 +150,7 @@ export async function postCommentForTarget(input: {
   );
   const accountByPlatform = new Map(accounts.map((a) => [a.platform, a]));
 
-  const destinations: Array<{ platform: Platform; remotePostId: string }> = [];
+  const destinations: Array<{ platform: Platform; remotePostId: string; removed?: boolean }> = [];
 
   if (input.postId) {
     const post = await store.getPostWithTargets(input.postId);
@@ -161,6 +167,7 @@ export async function postCommentForTarget(input: {
         destinations.push({
           platform: target.platform,
           remotePostId: target.remotePostId,
+          removed: target.status === "removed",
         });
       }
     }
@@ -174,7 +181,16 @@ export async function postCommentForTarget(input: {
   }
 
   const results = await Promise.all(
-    destinations.map(async ({ platform, remotePostId }) => {
+    destinations.map(async ({ platform, remotePostId, removed }) => {
+      if (removed) {
+        return {
+          platform,
+          remotePostId,
+          supported: true,
+          errorCode: "API_ERROR" as const,
+          errorMessage: `This video was removed on ${platform}`,
+        };
+      }
       const account = accountByPlatform.get(platform);
       if (!account) {
         return {

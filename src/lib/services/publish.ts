@@ -48,10 +48,14 @@ const TERMINAL_TARGET_STATUSES = new Set([
   "published",
   "inbox_draft",
   "failed",
+  "removed",
 ]);
 
-function computeAggregatePostStatus(targets: PostTargetRecord[]): PostStatus {
-  if (targets.length === 0) return "draft";
+function computeAggregatePostStatus(allTargets: PostTargetRecord[]): PostStatus {
+  if (allTargets.length === 0) return "draft";
+  // Removed videos are history, not outcomes: judge the post by what is left.
+  const targets = allTargets.filter((t) => t.status !== "removed");
+  if (targets.length === 0) return "removed";
   const hasInFlight = targets.some(
     (t) =>
       t.status === "pending" ||
@@ -480,6 +484,9 @@ export async function retryPostTarget(
   const target = post.targets.find((t) => t.platform === platform);
   if (!target) {
     throw new Error(`Platform ${platform} is not a target on post ${postId}`);
+  }
+  if (target.status === "removed") {
+    throw new Error(`This video was removed on ${platform}; it cannot be republished from here`);
   }
   await store.updatePostTarget(target.id, {
     status: "pending",

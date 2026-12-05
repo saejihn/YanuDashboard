@@ -2,6 +2,7 @@ import { NextResponse, after } from "next/server";
 import { z } from "zod";
 import { authorizeRequest } from "@/lib/api-guard";
 import { listUnifiedPosts } from "@/lib/services/comments";
+import { syncRemovedVideos } from "@/lib/services/sync";
 import {
   createAndStartPublish,
   executePostTargets,
@@ -38,6 +39,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
   await processDueScheduledTargets();
+  await syncRemovedVideos({ maxChecks: 20 });
   const url = new URL(req.url);
   const includeRemote = url.searchParams.get("include_remote") !== "false";
   const data = await listUnifiedPosts(includeRemote);

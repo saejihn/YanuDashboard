@@ -431,4 +431,26 @@ describe("adapter status, metrics and management", () => {
     expect(await demo.getVideoStatus!(account, "a")).toBe("missing");
     expect(demo.capabilities.canDelete).toBe(true);
   });
+
+  it("YouTube listRecentPosts reads the uploads playlist (2 quota units), not search (100)", async () => {
+    const calls = routeFetch([
+      [/\/channels\?/, () => json({ items: [{ contentDetails: { relatedPlaylists: { uploads: "UU_1" } } }] })],
+      [/\/playlistItems\?/, () =>
+        json({
+          items: [
+            {
+              snippet: { title: "Clip", description: "d", publishedAt: "2026-12-01T00:00:00Z", resourceId: { videoId: "v1" }, thumbnails: { medium: { url: "t" } } },
+              contentDetails: { videoId: "v1", videoPublishedAt: "2026-12-01T00:00:00Z" },
+            },
+          ],
+        })],
+    ]);
+    const posts = await youtubeAdapter.listRecentPosts(makeAccount("youtube"), 50);
+    expect(calls.some((c) => c.includes("/search?"))).toBe(false);
+    expect(calls.find((c) => c.includes("/playlistItems?"))).toContain("maxResults=50");
+    expect(posts).toEqual([
+      expect.objectContaining({ remotePostId: "v1", title: "Clip", remoteUrl: "https://youtube.com/shorts/v1" }),
+    ]);
+  });
 });
+

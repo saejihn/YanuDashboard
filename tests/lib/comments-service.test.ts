@@ -79,4 +79,21 @@ describe("comments service", () => {
     expect(ttRes.results[0]?.errorCode).toBe("UNSUPPORTED_BY_PLATFORM");
     expect(ttRes.results[0]?.externalUrl).toContain("tiktok.com");
   });
+
+  it("refuses to comment on a video removed from its platform", async () => {
+    const store = setupDemoStore();
+    const [seeded] = await store.listPostsWithTargets();
+    const yt = seeded.targets.find((t) => t.platform === "youtube")!;
+    await store.updatePostTarget(yt.id, { status: "removed", removedAt: new Date() });
+    const result = await postCommentForTarget({
+      postId: seeded.id,
+      platforms: ["youtube", "facebook"],
+      text: "hello",
+    });
+    const ytResult = result.results.find((r) => r.platform === "youtube");
+    expect(ytResult?.comment).toBeUndefined();
+    expect(ytResult?.errorMessage).toMatch(/removed/i);
+    expect(result.results.find((r) => r.platform === "facebook")?.comment).toBeDefined();
+  });
 });
+

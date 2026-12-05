@@ -24,6 +24,7 @@ interface PostTargetView {
   status: string;
   errorMessage: string | null;
   scheduledAt?: string | null;
+  removedAt?: string | null;
   firstCommentStatus?: "none" | "pending" | "posting" | "posted" | "failed";
   firstCommentError?: string | null;
 }
@@ -41,6 +42,8 @@ interface StudioPostView {
 }
 
 interface RemotePostView {
+  status?: "live" | "removed";
+  removedAt?: string | null;
   platform: Platform;
   remotePostId: string;
   title: string;
@@ -84,6 +87,8 @@ export function PostsWorkspace() {
   const [posts, setPosts] = useState<StudioPostView[]>([]);
   const [remotePosts, setRemotePosts] = useState<RemotePostView[]>([]);
   const [includeRemote, setIncludeRemote] = useState(true);
+  const [remoteVisible, setRemoteVisible] = useState(10);
+  const [clearing, setClearing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<SelectedItem | null>(null);
 
@@ -99,6 +104,22 @@ export function PostsWorkspace() {
   const [postingComment, setPostingComment] = useState(false);
   const [commentFeedback, setCommentFeedback] = useState<string | null>(null);
   const [publishingTarget, setPublishingTarget] = useState<string | null>(null);
+
+  const removedCount =
+    posts.filter((p) => p.status === "removed").length +
+    remotePosts.filter((r) => r.status === "removed").length;
+
+  async function handleClearRemoved() {
+    if (!window.confirm(`Delete ${removedCount} removed video record(s) from the dashboard? This does not touch the platforms.`)) return;
+    setClearing(true);
+    try {
+      await fetch("/api/v1/posts/clear-removed", { method: "POST" });
+      setSelected(null);
+      await loadPosts();
+    } finally {
+      setClearing(false);
+    }
+  }
 
   async function handlePublishNow(postId: string, platform: Platform, action = "retry") {
     setPublishingTarget(`${postId}:${platform}`);
@@ -165,7 +186,7 @@ export function PostsWorkspace() {
         params.set("postId", item.post.id);
         setCommentPlatforms(
           item.post.targets
-            .filter((t) => t.remotePostId && t.platform !== "tiktok")
+            .filter((t) => t.remotePostId && t.platform !== "tiktok" && t.status !== "removed")
             .map((t) => t.platform),
         );
       } else {
@@ -260,6 +281,17 @@ export function PostsWorkspace() {
             />
             <span>Include live platform posts</span>
           </label>
+          <div className="flex items-center gap-2">
+          {removedCount > 0 ? (
+            <button
+              type="button"
+              disabled={clearing}
+              onClick={() => void handleClearRemoved()}
+              className="aero-btn-secondary flex h-8 items-center rounded-[9px] px-3 text-[12px] text-[#b4424b] disabled:opacity-50"
+            >
+              Clear removed ({removedCount})
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => void loadPosts()}
@@ -268,6 +300,7 @@ export function PostsWorkspace() {
             <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
             <span>Refresh</span>
           </button>
+          </div>
         </div>
 
         {loading ? (
@@ -317,12 +350,15 @@ export function PostsWorkspace() {
                                 ? "bg-[#565b70]"
                                 : t.status === "inbox_draft"
                                   ? "bg-[#cf8a36]"
-                                  : t.status === "failed"
+                                  : t.status === "failed" || t.status === "removed"
                                     ? "bg-[#d95b64]"
                                     : "bg-[#565b70]"
                           }`}
                         />
                         <PlatformBadge platform={t.platform} />
+                        {t.status === "removed" ? (
+                          <span className="text-[#b4424b]">removed</span>
+                        ) : null}
                         {t.status === "scheduled" && t.scheduledAt ? (
                           <span className="font-mono-tabular text-[#8c92a8]">
                             · {formatDate(t.scheduledAt)}
@@ -341,7 +377,7 @@ export function PostsWorkspace() {
                   Fetched from connected channels
                 </div>
                 <div className="space-y-2">
-                  {remotePosts.map((rp) => {
+                  {remotePosts.slice(0, remoteVisible).map((rp) => {
                     const isSelected =
                       selected?.kind === "remote" &&
                       selected.post.remotePostId === rp.remotePostId &&
@@ -365,13 +401,25 @@ export function PostsWorkspace() {
                             <PlatformBadge platform={rp.platform} />
                           </span>
                         </div>
-                        <div className="mt-1 font-mono-tabular text-[11px] text-[#8c92a8]">
+                        <div className="mt-1 flex items-center gap-2 font-mono-tabular text-[11px] text-[#8c92a8]">
                           {formatDate(rp.publishedAt)}
+                          {rp.status === "removed" ? (
+                            <RemovedTag platform={rp.platform} at={rp.removedAt} />
+                          ) : null}
                         </div>
                       </button>
                     );
                   })}
                 </div>
+                {remotePosts.length > remoteVisible ? (
+                  <button
+                    type="button"
+                    onClick={() => setRemoteVisible((n) => n + 10)}
+                    className="mt-2 w-full rounded-[10px] py-2 text-[12px] text-[#646a82] hover:bg-white/70"
+                  >
+                    Show more ({remotePosts.length - remoteVisible} left)
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -391,7 +439,9 @@ export function PostsWorkspace() {
               <div className="mt-2 flex flex-wrap gap-3 text-[12px]">
                 {selected.kind === "studio" ? (
                   selected.post.targets.map((t) =>
-                    t.remoteUrl ? (
+                    t.status === "removed" ? (
+                      <RemovedTag key={t.id} platform={t.platform} at={t.removedAt} />
+                    ) : t.remoteUrl ? (
                       <a
                         key={t.id}
                         href={t.remoteUrl}
@@ -572,7 +622,7 @@ export function PostsWorkspace() {
                 <div className="flex flex-wrap items-center gap-2 text-[12px]">
                   <span className="text-[#8c92a8]">Post comment to:</span>
                   {selected.post.targets
-                    .filter((t) => t.remotePostId)
+                    .filter((t) => t.remotePostId && t.status !== "removed")
                     .map((t) => {
                       const isTikTok = t.platform === "tiktok";
                       const active = commentPlatforms.includes(t.platform);
@@ -638,5 +688,14 @@ export function PostsWorkspace() {
         )}
       </div>
     </div>
+  );
+}
+
+function RemovedTag({ platform, at }: { platform: Platform; at?: string | null }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-[6px] bg-[#fbeaec] px-1.5 py-0.5 text-[11px] text-[#b4424b]">
+      Removed on {PLATFORM_LABELS[platform]}
+      {at ? ` · ${formatDate(at)}` : ""}
+    </span>
   );
 }
