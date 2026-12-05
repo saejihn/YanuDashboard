@@ -167,20 +167,20 @@ export function StudioShell({
       </div>
 
       {/* Main workspace: Floating vertical pill rail + airy canvas */}
-      <div className="mx-auto flex w-full max-w-[1440px] flex-1 gap-6 px-6 py-6">
+      <div className="flex w-full flex-1 gap-6 px-3 pt-4 pb-28 sm:px-6 md:py-6">
         {/* Floating vertical pill sidebar rail */}
-        <aside className="aero-rail sticky top-6 flex h-[calc(100vh-5.5rem)] w-14 shrink-0 flex-col items-center justify-between rounded-full py-3">
+        <aside className="aero-rail fixed inset-x-3 bottom-3 z-40 flex h-16 items-center justify-around rounded-full px-2 md:sticky md:inset-x-auto md:bottom-auto md:top-6 md:h-[calc(100vh-5.5rem)] md:w-[76px] md:shrink-0 md:flex-col md:justify-between md:px-0 md:py-4">
           {/* Top circular studio emblem */}
           <Link
             href="/"
             title="YanuDashboard"
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/80 bg-[#f9fafd] text-[13px] font-semibold text-[#34384a] transition-colors duration-150 hover:bg-white"
+            className="hidden h-12 w-12 items-center justify-center rounded-full border border-white/80 bg-[#f9fafd] text-[15px] font-semibold md:flex text-[#34384a] transition-colors duration-150 hover:bg-white"
           >
             Y
           </Link>
 
           {/* Center icon navigation */}
-          <nav className="flex flex-col items-center gap-2">
+          <nav className="flex items-center gap-1 sm:gap-2 md:flex-col md:gap-2.5">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active =
@@ -193,20 +193,20 @@ export function StudioShell({
                   href={item.href}
                   title={item.label}
                   aria-label={item.label}
-                  className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors duration-150 ${
+                  className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors sm:h-11 sm:w-11 md:h-12 md:w-12 duration-150 ${
                     active
                       ? "bg-[#f9fafd] text-[#34384a]"
                       : "text-[#6d738b] hover:bg-white/50 hover:text-[#34384a]"
                   }`}
                 >
-                  <Icon className="h-4 w-4" strokeWidth={1.5} />
+                  <Icon className="h-5 w-5 md:h-[22px] md:w-[22px]" strokeWidth={1.6} />
                 </Link>
               );
             })}
           </nav>
 
           {/* Bottom theme toggle + sign out */}
-          <div className="flex flex-col items-center gap-2">
+          <div className="flex items-center gap-1 sm:gap-2 md:flex-col">
             <button
               type="button"
               onClick={toggleTheme}
@@ -216,12 +216,12 @@ export function StudioShell({
               aria-label={
                 theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
               }
-              className="flex h-10 w-10 items-center justify-center rounded-full text-[#6d738b] transition-colors duration-150 hover:bg-white/50 hover:text-[#34384a]"
+              className="flex h-10 w-10 items-center justify-center rounded-full text-[#6d738b] transition-colors duration-150 hover:bg-white/50 hover:text-[#34384a] sm:h-11 sm:w-11 md:h-12 md:w-12"
             >
               {theme === "dark" ? (
-                <Sun className="h-4 w-4" strokeWidth={1.5} />
+                <Sun className="h-5 w-5" strokeWidth={1.6} />
               ) : (
-                <Moon className="h-4 w-4" strokeWidth={1.5} />
+                <Moon className="h-5 w-5" strokeWidth={1.6} />
               )}
             </button>
 
@@ -230,9 +230,9 @@ export function StudioShell({
               onClick={handleSignOut}
               title="Sign out"
               aria-label="Sign out"
-              className="flex h-10 w-10 items-center justify-center rounded-full text-[#6d738b] transition-colors duration-150 hover:bg-white/50 hover:text-[#34384a]"
+              className="flex h-10 w-10 items-center justify-center rounded-full text-[#6d738b] transition-colors duration-150 hover:bg-white/50 hover:text-[#34384a] sm:h-11 sm:w-11 md:h-12 md:w-12"
             >
-              <LogOut className="h-4 w-4" strokeWidth={1.5} />
+              <LogOut className="h-5 w-5" strokeWidth={1.6} />
             </button>
           </div>
         </aside>
@@ -240,7 +240,7 @@ export function StudioShell({
         {/* Main content column */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Breadcrumb + date header matching the reference */}
-          <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+          <header className="mb-4 flex flex-wrap items-end justify-between gap-3 md:mb-6 md:gap-4">
             <div>
               <div className="flex items-center gap-2 text-[14px]">
                 <span className="font-normal text-[#8c92a8]">DASHBOARD</span>

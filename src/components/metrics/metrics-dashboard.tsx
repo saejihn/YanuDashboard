@@ -1,5 +1,6 @@
 "use client";
 
+import { Spinner } from "@/components/ui/spinner";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -129,8 +130,8 @@ export function MetricsDashboardView() {
 
   if (loading && !data) {
     return (
-      <div className="aero-card flex h-40 items-center justify-center gap-2 rounded-[16px] text-[13px] text-[#8c92a8]">
-        <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} /> Loading metrics
+      <div className="aero-card flex h-40 items-center justify-center rounded-[16px]">
+        <Spinner label="Loading metrics" />
       </div>
     );
   }

@@ -1,5 +1,6 @@
 "use client";
 
+import { Spinner } from "@/components/ui/spinner";
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Ban, CheckCircle2, Link2, Unlink } from "lucide-react";
 import type { PlatformSummary } from "@/components/shell/studio-shell";
@@ -92,8 +93,8 @@ export function ConnectionsPanel() {
 
   if (loading) {
     return (
-      <div className="aero-card rounded-[16px] p-6 text-[13px] text-[#8c92a8]">
-        Loading connected channels
+      <div className="aero-card flex h-40 items-center justify-center rounded-[16px]">
+        <Spinner label="Loading connected channels" />
       </div>
     );
   }

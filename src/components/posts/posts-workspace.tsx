@@ -1,5 +1,6 @@
 "use client";
 
+import { Spinner } from "@/components/ui/spinner";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   CalendarClock,
@@ -102,6 +103,22 @@ export function PostsWorkspace() {
   const [commentFilter, setCommentFilter] = useState<Platform | "all">("all");
   // Ignore comment responses for a selection the user has already moved away from.
   const commentRequestId = useRef(0);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const selectedKey = selected
+    ? selected.kind === "studio"
+      ? `s:${selected.post.id}`
+      : `r:${selected.post.platform}:${selected.post.remotePostId}`
+    : null;
+  const lastScrolledKey = useRef<string | null>(null);
+  // On phones the detail stacks under the list; bring it into view when a different post is picked.
+  useEffect(() => {
+    if (!selectedKey || selectedKey === lastScrolledKey.current) return;
+    // The automatic first pick doesn't scroll; a deep link from Metrics does.
+    const q = new URLSearchParams(window.location.search);
+    const userPicked = lastScrolledKey.current !== null || q.has("postId") || q.has("remotePostId");
+    lastScrolledKey.current = selectedKey;
+    if (userPicked && window.innerWidth < 1024) detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [selectedKey]);
 
   const [commentText, setCommentText] = useState("");
   const [commentPlatforms, setCommentPlatforms] = useState<Platform[]>([]);
@@ -326,8 +343,8 @@ export function PostsWorkspace() {
         </div>
 
         {loading ? (
-          <div className="aero-card flex h-40 items-center justify-center rounded-[16px] text-[13px] text-[#8c92a8]">
-            Loading posts
+          <div className="aero-card flex h-40 items-center justify-center rounded-[16px]">
+            <Spinner label="Loading posts" />
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -445,7 +462,7 @@ export function PostsWorkspace() {
       </div>
 
       {/* Right: Comments inspector & composer */}
-      <div className="aero-card rounded-[18px] p-5 lg:col-span-7">
+      <div ref={detailRef} className="aero-card scroll-mt-4 rounded-[18px] p-4 sm:p-5 lg:col-span-7">
         {selected ? (
           <div className="flex h-full flex-col">
             <div className="border-b border-[rgba(64,68,87,0.08)] pb-4">
@@ -639,9 +656,8 @@ export function PostsWorkspace() {
             {/* Comments list */}
             <div className="my-4 flex-1 space-y-2.5 overflow-y-auto">
               {loadingComments ? (
-                <div className="flex h-32 items-center justify-center text-[13px] text-[#8c92a8]">
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#565b70]" strokeWidth={1.5} />
-                  Loading comments
+                <div className="flex h-40 items-center justify-center">
+                  <Spinner label="Loading comments" />
                 </div>
               ) : filterCommentsByPlatform(comments, commentFilter).length === 0 ? (
                 <div className="flex h-32 flex-col items-center justify-center text-[13px] text-[#8c92a8]">
