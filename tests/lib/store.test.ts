@@ -144,4 +144,92 @@ describe("LocalDemoStore", () => {
     const afterRevoke = await store.findActiveApiKeyByRaw(generated.raw);
     expect(afterRevoke).toBeNull();
   });
+
+  async function seedPost(store: LocalDemoStore, platforms: Array<"youtube" | "facebook" | "tiktok">) {
+    const media = await store.createMediaAsset({
+      filename: "a.mp4", mimeType: "video/mp4", sizeBytes: 1, durationSec: 1,
+      width: 1080, height: 1920, storageKey: null, publicUrl: "https://x/a.mp4", thumbnailUrl: null,
+    });
+    return store.createPostWithTargets(
+      { mediaAssetId: media.id, title: "t", description: "d", hashtags: [], platformOverrides: {}, source: "web", status: "published", firstComment: "hi" },
+      platforms.map((platform) => ({
+        platform, platformAccountId: null, status: "published" as const, remotePostId: `${platform}-1`,
+        remoteUrl: null, errorMessage: null, firstCommentStatus: "pending" as const,
+      })),
+    );
+  }
+
+  it("claimFirstComment succeeds once, and again only after the target failed", async () => {
+    const store = createTempStore();
+    const post = await seedPost(store, ["youtube"]);
+    const id = post.targets[0].id;
+    expect(post.firstComment).toBe("hi");
+    expect(await store.claimFirstComment(id)).toBe(true);
+    expect(await store.claimFirstComment(id)).toBe(false);
+    await store.updatePostTarget(id, { firstCommentStatus: "failed", firstCommentError: "x" });
+    expect(await store.claimFirstComment(id)).toBe(true);
+  });
+
+  it("upsertTrackedVideos dedupes by platform+remote id and never resurrects removed videos", async () => {
+    const store = createTempStore();
+    const base = { platform: "youtube" as const, remotePostId: "v1", caption: "", remoteUrl: "u", thumbnailUrl: null, publishedAt: new Date("2026-12-01") };
+    await store.upsertTrackedVideos([{ ...base, title: "old" }]);
+    await store.upsertTrackedVideos([{ ...base, title: "new" }]);
+    let all = await store.listTrackedVideos({ includeRemoved: true });
+    expect(all).toHaveLength(1);
+    expect(all[0].title).toBe("new");
+    expect(all[0].status).toBe("live");
+    await store.updateTrackedVideo("youtube", "v1", { status: "removed", removedAt: new Date() });
+    await store.upsertTrackedVideos([{ ...base, title: "again" }]);
+    all = await store.listTrackedVideos({ includeRemoved: true });
+    expect(all[0].status).toBe("removed");
+    expect(await store.listTrackedVideos()).toHaveLength(0);
+  });
+
+  it("metric snapshots upsert per platform+subject+day and prune earlier days", async () => {
+    const store = createTempStore();
+    await store.upsertMetricSnapshots([{ platform: "youtube", subject: "v1", day: "2026-11-30", views: 1 }]);
+    await store.upsertMetricSnapshots([{ platform: "youtube", subject: "v1", day: "2026-12-02", views: 5 }]);
+    await store.upsertMetricSnapshots([{ platform: "youtube", subject: "v1", day: "2026-12-02", views: 7 }]);
+    let snaps = await store.listMetricSnapshots("2026-01-01");
+    expect(snaps).toHaveLength(2);
+    expect(snaps.find((s) => s.day === "2026-12-02")?.views).toBe(7);
+    expect(await store.pruneMetricSnapshots("2026-12-01")).toBe(1);
+    snaps = await store.listMetricSnapshots("2026-01-01");
+    expect(snaps.map((s) => s.day)).toEqual(["2026-12-02"]);
+  });
+
+  it("latest metrics upsert per platform+subject", async () => {
+    const store = createTempStore();
+    const at = new Date();
+    await store.upsertLatestMetrics([{ platform: "facebook", subject: "account", views: 1, fetchedAt: at }]);
+    await store.upsertLatestMetrics([{ platform: "facebook", subject: "account", views: 9, fetchedAt: at }]);
+    const rows = await store.listLatestMetrics();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].views).toBe(9);
+  });
+
+  it("clearRemoved deletes fully removed posts (ignoring tiktok) and removed tracked videos", async () => {
+    const store = createTempStore();
+    const gone = await seedPost(store, ["youtube", "facebook", "tiktok"]);
+    const kept = await seedPost(store, ["youtube", "facebook"]);
+    for (const t of gone.targets.filter((t) => t.platform !== "tiktok")) {
+      await store.updatePostTarget(t.id, { status: "removed", removedAt: new Date() });
+    }
+    await store.updatePostTarget(kept.targets[0].id, { status: "removed", removedAt: new Date() });
+    await store.upsertTrackedVideos([{ platform: "facebook", remotePostId: "f9", title: "x", caption: "", remoteUrl: "u", thumbnailUrl: null, publishedAt: new Date() }]);
+    await store.updateTrackedVideo("facebook", "f9", { status: "removed", removedAt: new Date() });
+    expect(await store.clearRemoved()).toEqual({ posts: 1, trackedVideos: 1 });
+    expect(await store.getPostWithTargets(gone.id)).toBeNull();
+    expect(await store.getPostWithTargets(kept.id)).not.toBeNull();
+  });
+
+  it("updatePost changes title and description", async () => {
+    const store = createTempStore();
+    const post = await seedPost(store, ["youtube"]);
+    await store.updatePost(post.id, { title: "T2", description: "D2" });
+    const after = await store.getPostWithTargets(post.id);
+    expect(after?.title).toBe("T2");
+    expect(after?.description).toBe("D2");
+  });
 });

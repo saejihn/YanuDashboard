@@ -1,10 +1,22 @@
 import { decryptToken, encryptToken } from "@/lib/crypto";
 import { getEnv } from "@/lib/env";
 import { describeApiError } from "./http";
-import type { MediaAssetRecord, PlatformAccountRecord } from "@/lib/store/types";
-import type { FormattedPlatformPost } from "./formatter";
+import {
+  graphErrorText,
+  graphFetch,
+  isNotFound,
+  pickMetrics,
+  sumInsights,
+} from "./meta-graph";
+import { last28Windows } from "@/lib/time";
+import type { MediaAssetRecord, MetricValues, PlatformAccountRecord } from "@/lib/store/types";
+import { truncateText, type FormattedPlatformPost } from "./formatter";
+import { mapLimit } from "@/lib/concurrency";
+
 import type {
+  AccountMetrics,
   BoundAccountOption,
+  ManageResult,
   OAuthExchangeResult,
   PlatformAdapter,
   PlatformComment,
@@ -13,6 +25,8 @@ import type {
   RemotePost,
 } from "./types";
 
+/** Per-video metric calls in flight at once; keeps well inside Meta's rate limits. */
+const META_METRICS_CONCURRENCY = 6;
 const GRAPH_BASE = "https://graph.facebook.com/v23.0";
 const FB_SCOPES = [
   "pages_show_list",
@@ -21,10 +35,28 @@ const FB_SCOPES = [
   "pages_read_user_content", // read comments on Page Reels
   "pages_manage_engagement", // reply to comments as the Page
   "business_management", // Pages owned through a Business portfolio
+  "read_insights", // Reel plays and Page video views
 ];
 
 function getRedirectUri(): string {
   return `${getEnv().appUrl}/api/oauth/facebook/callback`;
+}
+
+function pageAuth(account: PlatformAccountRecord) {
+  return {
+    token: encodeURIComponent(decryptToken(account.accessTokenEnc)),
+    pageId: String(account.metadata.pageId ?? account.accountExternalId),
+  };
+}
+
+// shortcut: Page video views via the page_video_views insight; Meta is retiring some Page metrics, swap to page_media_view if this starts returning errors.
+async function pageVideoViews(account: PlatformAccountRecord, since: string, until: string): Promise<MetricValues | undefined> {
+  const { token, pageId } = pageAuth(account);
+  const r = await graphFetch<{ data?: Parameters<typeof sumInsights>[0] }>(
+    `${GRAPH_BASE}/${pageId}/insights?metric=page_video_views&period=day&since=${since}&until=${until}&access_token=${token}`,
+  );
+  if (!r.ok) return undefined;
+  return pickMetrics(sumInsights(r.data?.data), { views: "page_video_views" });
 }
 
 export const facebookAdapter: PlatformAdapter = {
@@ -36,6 +68,9 @@ export const facebookAdapter: PlatformAdapter = {
     supportsDirectPublish: true,
     supportsCommenting: true,
     publishModeNote: "Publishes Reels to your connected Facebook Page",
+    canEditTitle: false,
+    canEditDescription: true,
+    canDelete: true,
   },
 
   isConfigured(): boolean {
@@ -257,7 +292,7 @@ export const facebookAdapter: PlatformAdapter = {
     const pageToken = decryptToken(account.accessTokenEnc);
     const pageId = String(account.metadata.pageId ?? account.accountExternalId);
     const res = await fetch(
-      `${GRAPH_BASE}/${pageId}/video_reels?fields=id,description,permalink_url,created_time,picture&limit=${limit}&access_token=${encodeURIComponent(pageToken)}`,
+      `${GRAPH_BASE}/${pageId}/video_reels?fields=id,description,permalink_url,created_time,picture&limit=${Math.min(limit, 50)}&access_token=${encodeURIComponent(pageToken)}`,
     );
     if (!res.ok) return [];
     const json = (await res.json()) as {
@@ -272,7 +307,7 @@ export const facebookAdapter: PlatformAdapter = {
     return (json.data ?? []).map((item) => ({
       platform: "facebook",
       remotePostId: item.id,
-      title: (item.description ?? "Facebook Reel").split("\n")[0].slice(0, 60),
+      title: truncateText((item.description ?? "Facebook Reel").split("\n")[0], 60),
       caption: item.description ?? "",
       remoteUrl:
         item.permalink_url ?? `https://www.facebook.com/reel/${item.id}`,
@@ -343,5 +378,71 @@ export const facebookAdapter: PlatformAdapter = {
         publishedAt: new Date().toISOString(),
       },
     };
+  },
+  async getVideoStatus(account, remotePostId) {
+    const { token, pageId } = pageAuth(account);
+    const video = await graphFetch(`${GRAPH_BASE}/${encodeURIComponent(remotePostId)}?fields=id&access_token=${token}`);
+    if (video.ok) return "live";
+    if (!isNotFound(video)) return "unknown";
+    // Code 100 also comes back when the token lost access; only trust it if the Page is still readable.
+    const page = await graphFetch(`${GRAPH_BASE}/${pageId}?fields=id&access_token=${token}`);
+    return page.ok ? "missing" : "unknown";
+  },
+
+  async getVideoMetrics(account, remotePostIds) {
+    const { token } = pageAuth(account);
+    const out: Record<string, MetricValues> = {};
+    await mapLimit(remotePostIds, META_METRICS_CONCURRENCY, async (id) => {
+      const vid = encodeURIComponent(id);
+      const [counts, plays] = await Promise.all([
+        graphFetch<{
+          likes?: { summary?: { total_count?: number } };
+          comments?: { summary?: { total_count?: number } };
+        }>(
+          `${GRAPH_BASE}/${vid}?fields=likes.summary(true).limit(0),comments.summary(true).limit(0)&access_token=${token}`,
+        ),
+        graphFetch<{ data?: Parameters<typeof sumInsights>[0] }>(
+          `${GRAPH_BASE}/${vid}/video_insights?metric=blue_reels_play_count&access_token=${token}`,
+        ),
+      ]);
+      out[id] = {
+        // Video nodes expose likes, not reactions (reactions is a Post edge).
+        likes: counts.data?.likes?.summary?.total_count,
+        comments: counts.data?.comments?.summary?.total_count,
+        ...(plays.ok ? pickMetrics(sumInsights(plays.data?.data), { views: "blue_reels_play_count" }) : {}),
+      };
+    });
+    return out;
+  },
+
+  async getAccountMetrics(account): Promise<AccountMetrics> {
+    const { last, prev } = last28Windows();
+    const [last28, prev28] = await Promise.all([
+      pageVideoViews(account, last.start, last.end),
+      pageVideoViews(account, prev.start, prev.end),
+    ]);
+    // Graph has no lifetime Page video total; the metrics service falls back to per-video sums.
+    return { lifetime: {}, last28, prev28 };
+  },
+
+  async updateVideo(account, remotePostId, patch): Promise<ManageResult> {
+    if (patch.description === undefined) {
+      return { ok: false, unsupported: true, error: "Facebook only allows editing the description" };
+    }
+    const { token } = pageAuth(account);
+    const r = await graphFetch(`${GRAPH_BASE}/${encodeURIComponent(remotePostId)}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: `description=${encodeURIComponent(patch.description)}&access_token=${token}`,
+    });
+    return r.ok ? { ok: true } : { ok: false, error: graphErrorText("Facebook update failed", r) };
+  },
+
+  async deleteVideo(account, remotePostId): Promise<ManageResult> {
+    const { token } = pageAuth(account);
+    const r = await graphFetch(`${GRAPH_BASE}/${encodeURIComponent(remotePostId)}?access_token=${token}`, {
+      method: "DELETE",
+    });
+    return r.ok ? { ok: true } : { ok: false, error: graphErrorText("Facebook delete failed", r) };
   },
 };

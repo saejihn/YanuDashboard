@@ -1,9 +1,12 @@
 "use client";
 
+import { fetchPlatforms } from "@/lib/ui/platforms-client";
+import { Spinner } from "@/components/ui/spinner";
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Ban, CheckCircle2, Link2, Unlink } from "lucide-react";
 import type { PlatformSummary } from "@/components/shell/studio-shell";
 import type { Platform } from "@/lib/store/types";
+import { PlatformBadge } from "@/components/ui/platform-badge";
 
 const ENV_HINTS: Record<Platform, string[]> = {
   youtube: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
@@ -37,12 +40,11 @@ export function ConnectionsPanel() {
     }
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (fresh = false) => {
     setLoading(true);
     try {
-      const res = await fetch("/api/v1/platforms");
-      if (!res.ok) return;
-      const data = (await res.json()) as { platforms: PlatformSummary[] };
+      const data = await fetchPlatforms<PlatformSummary>({ fresh });
+      if (!data?.platforms) return;
       setPlatforms(data.platforms);
     } finally {
       setLoading(false);
@@ -59,7 +61,7 @@ export function ConnectionsPanel() {
       await fetch(`/api/v1/platforms?platform=${platform}`, {
         method: "DELETE",
       });
-      await load();
+      await load(true);
     } finally {
       setBusy(null);
     }
@@ -83,7 +85,7 @@ export function ConnectionsPanel() {
         setSwitchError(data.error || "Could not update bound account");
         return;
       }
-      await load();
+      await load(true);
     } finally {
       setSwitchingKey(null);
     }
@@ -91,8 +93,8 @@ export function ConnectionsPanel() {
 
   if (loading) {
     return (
-      <div className="aero-card rounded-[16px] p-6 text-[13px] text-[#8c92a8]">
-        Loading connected channels
+      <div className="aero-card flex h-40 items-center justify-center rounded-[16px]">
+        <Spinner label="Loading connected channels" />
       </div>
     );
   }
@@ -132,6 +134,7 @@ export function ConnectionsPanel() {
                       item.connected ? "bg-[#38a87e]" : "bg-[#b9c8d6]"
                     }`}
                   />
+                  <PlatformBadge platform={item.platform} size="md" showLabel={false} />
                   <h2 className="text-[15px] font-medium text-[#34384a]">
                     {item.capabilities.label}
                   </h2>

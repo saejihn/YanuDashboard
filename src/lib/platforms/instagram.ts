@@ -1,10 +1,23 @@
 import { decryptToken } from "@/lib/crypto";
 import { getEnv } from "@/lib/env";
 import { describeApiError } from "./http";
-import type { MediaAssetRecord, PlatformAccountRecord } from "@/lib/store/types";
-import type { FormattedPlatformPost } from "./formatter";
+import {
+  graphErrorText,
+  graphFetch,
+  isNotFound,
+  isPermissionError,
+  pickMetrics,
+  sumInsights,
+} from "./meta-graph";
+import { last28Windows } from "@/lib/time";
+import type { MediaAssetRecord, MetricValues, PlatformAccountRecord } from "@/lib/store/types";
+import { truncateText, type FormattedPlatformPost } from "./formatter";
+import { mapLimit } from "@/lib/concurrency";
+
 import type {
+  AccountMetrics,
   BoundAccountOption,
+  ManageResult,
   OAuthExchangeResult,
   PlatformAdapter,
   PlatformComment,
@@ -13,6 +26,8 @@ import type {
   RemotePost,
 } from "./types";
 
+/** Per-video metric calls in flight at once; keeps well inside Meta's rate limits. */
+const META_METRICS_CONCURRENCY = 6;
 const GRAPH_BASE = "https://graph.facebook.com/v23.0";
 const META_IG_SCOPES = [
   "instagram_basic",
@@ -21,10 +36,29 @@ const META_IG_SCOPES = [
   "pages_show_list",
   "pages_read_engagement",
   "business_management", // Pages owned through a Business portfolio
+  "instagram_manage_insights", // views, reach, shares, saves
 ];
 
 function getRedirectUri(): string {
   return `${getEnv().appUrl}/api/oauth/instagram/callback`;
+}
+
+function igAuth(account: PlatformAccountRecord) {
+  return {
+    token: encodeURIComponent(decryptToken(account.accessTokenEnc)),
+    igUserId: String(account.metadata.igUserId ?? account.accountExternalId),
+  };
+}
+
+const IG_ACCOUNT_METRICS = { views: "views", reach: "reach", likes: "likes", comments: "comments", shares: "shares", saves: "saves" } as const;
+
+async function igAccountWindow(account: PlatformAccountRecord, since: string, until: string): Promise<MetricValues | undefined> {
+  const { token, igUserId } = igAuth(account);
+  const r = await graphFetch<{ data?: Parameters<typeof sumInsights>[0] }>(
+    `${GRAPH_BASE}/${igUserId}/insights?metric=${Object.values(IG_ACCOUNT_METRICS).join(",")}&period=day&metric_type=total_value&since=${since}&until=${until}&access_token=${token}`,
+  );
+  if (!r.ok) return undefined;
+  return pickMetrics(sumInsights(r.data?.data), IG_ACCOUNT_METRICS);
 }
 
 export const instagramAdapter: PlatformAdapter = {
@@ -37,6 +71,9 @@ export const instagramAdapter: PlatformAdapter = {
     supportsCommenting: true,
     publishModeNote:
       "Requires Business/Creator account linked to a Facebook Page and a public HTTPS video URL",
+    canEditTitle: false,
+    canEditDescription: false,
+    canDelete: true,
   },
 
   isConfigured(): boolean {
@@ -315,7 +352,7 @@ export const instagramAdapter: PlatformAdapter = {
       account.metadata.igUserId ?? account.accountExternalId,
     );
     const res = await fetch(
-      `${GRAPH_BASE}/${igUserId}/media?fields=id,caption,permalink,thumbnail_url,timestamp,comments_count,like_count&limit=${limit}&access_token=${encodeURIComponent(accessToken)}`,
+      `${GRAPH_BASE}/${igUserId}/media?fields=id,caption,permalink,thumbnail_url,timestamp,comments_count,like_count&limit=${Math.min(limit, 50)}&access_token=${encodeURIComponent(accessToken)}`,
     );
     if (!res.ok) return [];
     const json = (await res.json()) as {
@@ -332,7 +369,7 @@ export const instagramAdapter: PlatformAdapter = {
     return (json.data ?? []).map((item) => ({
       platform: "instagram",
       remotePostId: item.id,
-      title: (item.caption ?? "Instagram Reel").split("\n")[0].slice(0, 60),
+      title: truncateText((item.caption ?? "Instagram Reel").split("\n")[0], 60),
       caption: item.caption ?? "",
       remoteUrl: item.permalink ?? `https://www.instagram.com/reel/${item.id}/`,
       thumbnailUrl: item.thumbnail_url ?? null,
@@ -409,5 +446,64 @@ export const instagramAdapter: PlatformAdapter = {
         publishedAt: new Date().toISOString(),
       },
     };
+  },
+  async getVideoStatus(account, remotePostId) {
+    const { token, igUserId } = igAuth(account);
+    const r = await graphFetch(`${GRAPH_BASE}/${encodeURIComponent(remotePostId)}?fields=id&access_token=${token}`);
+    if (r.ok) return "live";
+    if (!isNotFound(r)) return "unknown";
+    // Code 100 also means "no permission to load it"; only trust it while the account itself is readable.
+    const me = await graphFetch(`${GRAPH_BASE}/${encodeURIComponent(igUserId)}?fields=id&access_token=${token}`);
+    return me.ok ? "missing" : "unknown";
+  },
+
+  async getVideoMetrics(account, remotePostIds) {
+    const { token } = igAuth(account);
+    const out: Record<string, MetricValues> = {};
+    await mapLimit(remotePostIds, META_METRICS_CONCURRENCY, async (id) => {
+      const mid = encodeURIComponent(id);
+      const [fields, insights] = await Promise.all([
+        graphFetch<{ like_count?: number; comments_count?: number }>(
+          `${GRAPH_BASE}/${mid}?fields=like_count,comments_count&access_token=${token}`,
+        ),
+        graphFetch<{ data?: Parameters<typeof sumInsights>[0] }>(
+          `${GRAPH_BASE}/${mid}/insights?metric=views,reach,shares,saved&access_token=${token}`,
+        ),
+      ]);
+      out[id] = {
+        likes: fields.data?.like_count,
+        comments: fields.data?.comments_count,
+        ...(insights.ok
+          ? pickMetrics(sumInsights(insights.data?.data), { views: "views", reach: "reach", shares: "shares", saves: "saved" })
+          : {}),
+      };
+    });
+    return out;
+  },
+
+  async getAccountMetrics(account): Promise<AccountMetrics> {
+    const { last, prev } = last28Windows();
+    const [last28, prev28] = await Promise.all([
+      igAccountWindow(account, last.start, last.end),
+      igAccountWindow(account, prev.start, prev.end),
+    ]);
+    // Instagram exposes no lifetime account totals; the metrics service falls back to per-video sums.
+    return { lifetime: {}, last28, prev28 };
+  },
+
+  async updateVideo(): Promise<ManageResult> {
+    return { ok: false, unsupported: true, error: "Captions can only be changed in the Instagram app" };
+  },
+
+  async deleteVideo(account, remotePostId): Promise<ManageResult> {
+    const { token } = igAuth(account);
+    const r = await graphFetch(`${GRAPH_BASE}/${encodeURIComponent(remotePostId)}?access_token=${token}`, {
+      method: "DELETE",
+    });
+    if (r.ok) return { ok: true };
+    if (isPermissionError(r)) {
+      return { ok: false, unsupported: true, error: "Delete it in the Instagram app (this app lacks Instagram delete access)" };
+    }
+    return { ok: false, error: graphErrorText("Instagram delete failed", r) };
   },
 };

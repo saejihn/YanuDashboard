@@ -76,3 +76,14 @@ export function buildSubmitActionLabel(
   }
   return `Publish ${immediateCount} · Schedule ${scheduledCount}`;
 }
+
+export function filterCommentsByPlatform<T extends { platform: Platform }>(
+  comments: T[],
+  filter: Platform | "all",
+): T[] {
+  return filter === "all" ? comments : comments.filter((c) => c.platform === filter);
+}
+
+export function commentPlatformFilters(platforms: Platform[]): Array<Platform | "all"> {
+  return ["all", ...platforms.filter((p) => p !== "tiktok")];
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchPlatforms } from "@/lib/ui/platforms-client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarClock,
@@ -19,6 +20,7 @@ import {
   type PlatformOverride,
 } from "@/lib/platforms/formatter";
 import { ALL_PLATFORMS, type Platform } from "@/lib/store/types";
+import { PlatformBadge } from "@/components/ui/platform-badge";
 import {
   buildSubmitActionLabel,
   defaultSelectedPlatforms,
@@ -84,6 +86,7 @@ export function ReelComposer() {
   ]);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [firstComment, setFirstComment] = useState("");
 
   // Hashtag mode: per-platform by default with one-click option to unify
   const [hashtagMode, setHashtagMode] = useState<"per_platform" | "unified">(
@@ -145,9 +148,8 @@ export function ReelComposer() {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/v1/platforms")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { platforms?: PlatformSummary[] } | null) => {
+    fetchPlatforms<PlatformSummary>()
+      .then((data) => {
         if (!active || !data?.platforms) return;
         setPlatformSummaries(data.platforms);
         setSelectedPlatforms(
@@ -452,6 +454,7 @@ export function ReelComposer() {
           overrides: effectiveOverrides,
           ...scheduledPayload,
           publish,
+          firstComment: firstComment.trim() || undefined,
         }),
       });
       const data = (await res.json()) as {
@@ -481,11 +484,8 @@ export function ReelComposer() {
       body: JSON.stringify({ platform, accountId, action: "select" }),
     });
     if (!res.ok) return;
-    const refresh = await fetch("/api/v1/platforms");
-    if (refresh.ok) {
-      const data = (await refresh.json()) as { platforms?: PlatformSummary[] };
-      if (data.platforms) setPlatformSummaries(data.platforms);
-    }
+    const data = await fetchPlatforms<PlatformSummary>({ fresh: true });
+    if (data?.platforms) setPlatformSummaries(data.platforms);
   }
 
   async function handleRetry(platform: Platform) {
@@ -620,6 +620,34 @@ export function ReelComposer() {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Write your Reel description. Inline #hashtags are deduplicated automatically."
+              className="aero-input w-full resize-none rounded-[10px] p-3 text-[14px] leading-5"
+            />
+          </div>
+
+          {/* First comment */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label
+                htmlFor="reel-first-comment"
+                className="text-[13px] font-medium text-[#34384a]"
+              >
+                First comment <span className="font-normal text-[#8c92a8]">(optional)</span>
+              </label>
+              <span
+                className={`font-mono-tabular text-[12px] ${
+                  firstComment.length > 2200 ? "text-[#b83c44]" : "text-[#8c92a8]"
+                }`}
+              >
+                {firstComment.length} / 2200
+              </span>
+            </div>
+            <textarea
+              id="reel-first-comment"
+              rows={2}
+              maxLength={2200}
+              value={firstComment}
+              onChange={(e) => setFirstComment(e.target.value)}
+              placeholder="Posted on every platform as soon as the video is live. Pin it from each app."
               className="aero-input w-full resize-none rounded-[10px] p-3 text-[14px] leading-5"
             />
           </div>
@@ -849,21 +877,19 @@ export function ReelComposer() {
                     >
                       <div className="flex items-center gap-3">
                         <span
-                          className={`flex h-4 w-4 items-center justify-center rounded-full border ${
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
                             selected
-                              ? "border-[#565b70] bg-[#565b70] text-white"
-                              : "border-[rgba(64,68,87,0.22)] bg-white/80"
+                              ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                              : "border-[var(--text-muted)] bg-transparent"
                           }`}
                         >
                           {selected ? (
-                            <Check className="h-3 w-3" strokeWidth={2.5} />
+                            <Check className="h-3.5 w-3.5" strokeWidth={3} />
                           ) : null}
                         </span>
                         <div>
-                          <div className="text-[13px] font-medium text-[#34384a]">
-                            {meta.label}
-                          </div>
-                          <div className="text-[12px] text-[#8c92a8]">
+                          <PlatformBadge platform={meta.platform} label={meta.label} />
+                          <div className="mt-1 text-[12px] text-[#8c92a8]">
                             {summary?.connected
                               ? `${summary.account?.displayName} (${summary.account?.handle})`
                               : "Not connected"}
@@ -1106,6 +1132,7 @@ export function ReelComposer() {
                                   : "bg-[#565b70]"
                           }`}
                         />
+                        <PlatformBadge platform={t.platform} showLabel={false} />
                         <span className="font-medium text-[#34384a]">
                           {DEFAULT_META[t.platform].label}
                         </span>

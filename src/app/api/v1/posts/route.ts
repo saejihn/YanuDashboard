@@ -2,9 +2,12 @@ import { NextResponse, after } from "next/server";
 import { z } from "zod";
 import { authorizeRequest } from "@/lib/api-guard";
 import { listUnifiedPosts } from "@/lib/services/comments";
+import { syncRemovedVideos } from "@/lib/services/sync";
+import { runOnce } from "@/lib/concurrency";
 import {
   createAndStartPublish,
   executePostTargets,
+  FIRST_COMMENT_MAX,
   processDueScheduledTargets,
 } from "@/lib/services/publish";
 import type { Platform } from "@/lib/store/types";
@@ -28,6 +31,7 @@ const createPostSchema = z.object({
     )
     .optional(),
   publish: z.boolean().default(true),
+  firstComment: z.string().max(FIRST_COMMENT_MAX).optional(),
 });
 
 export async function GET(req: Request) {
@@ -38,7 +42,9 @@ export async function GET(req: Request) {
   await processDueScheduledTargets();
   const url = new URL(req.url);
   const includeRemote = url.searchParams.get("include_remote") !== "false";
-  const data = await listUnifiedPosts(includeRemote);
+  // Platform calls (deleted-video checks, discovery) run after the response, not before it.
+  const data = await listUnifiedPosts(includeRemote, (job) => after(() => job().then(() => undefined)));
+  after(() => runOnce("sync-removed", () => syncRemovedVideos({ maxChecks: 20 })).then(() => undefined));
   return NextResponse.json(data);
 }
 
@@ -78,6 +84,7 @@ export async function POST(req: Request) {
         | Partial<Record<Platform, string | null>>
         | undefined,
       source: auth.actor === "owner" ? "web" : "api",
+      firstComment: parsed.data.firstComment,
       publish: parsed.data.publish,
     });
 

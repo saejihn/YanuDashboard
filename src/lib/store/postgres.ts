@@ -1,11 +1,14 @@
-import { and, desc, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   apiKeys,
   mediaAssets,
+  metricLatest,
+  metricSnapshots,
   platformAccounts,
   posts,
   postTargets,
+  trackedVideos,
 } from "@/db/schema";
 import { verifyHashTimingSafe } from "@/lib/crypto";
 import type { ApiScope } from "@/lib/auth";
@@ -16,7 +19,11 @@ import type {
   CreateMediaAssetInput,
   CreatePostInput,
   CreatePostTargetInput,
+  FirstCommentStatus,
   MediaAssetRecord,
+  MetricRow,
+  MetricSnapshotRow,
+  MetricValues,
   Platform,
   PlatformAccountRecord,
   PostSource,
@@ -24,6 +31,9 @@ import type {
   PostTargetRecord,
   PostWithDetails,
   TargetStatus,
+  TrackedVideoInput,
+  TrackedVideoPatch,
+  TrackedVideoRecord,
   UpdatePostTargetPatch,
   UpsertPlatformAccountInput,
   YanuStore,
@@ -77,7 +87,48 @@ function mapTarget(row: typeof postTargets.$inferSelect): PostTargetRecord {
     errorMessage: row.errorMessage,
     scheduledAt: row.scheduledAt,
     publishedAt: row.publishedAt,
+    removedAt: row.removedAt,
+    checkedAt: row.checkedAt,
+    firstCommentStatus: row.firstCommentStatus as FirstCommentStatus,
+    firstCommentId: row.firstCommentId,
+    firstCommentError: row.firstCommentError,
     updatedAt: row.updatedAt,
+  };
+}
+
+function nullsToUndefined(row: Record<string, unknown>): MetricValues {
+  const out: MetricValues = {};
+  for (const k of ["views", "likes", "comments", "shares", "saves", "reach"] as const) {
+    const v = row[k];
+    if (typeof v === "number") out[k] = v;
+  }
+  return out;
+}
+
+function metricColumnsOf(r: MetricValues) {
+  return {
+    views: r.views ?? null,
+    likes: r.likes ?? null,
+    comments: r.comments ?? null,
+    shares: r.shares ?? null,
+    saves: r.saves ?? null,
+    reach: r.reach ?? null,
+  };
+}
+
+function mapTracked(row: typeof trackedVideos.$inferSelect): TrackedVideoRecord {
+  return {
+    id: row.id,
+    platform: row.platform as Platform,
+    remotePostId: row.remotePostId,
+    title: row.title,
+    caption: row.caption,
+    remoteUrl: row.remoteUrl,
+    thumbnailUrl: row.thumbnailUrl,
+    publishedAt: row.publishedAt,
+    status: row.status as "live" | "removed",
+    removedAt: row.removedAt,
+    checkedAt: row.checkedAt,
   };
 }
 
@@ -231,6 +282,7 @@ export class PostgresStore implements YanuStore {
         platformOverridesJson: postInput.platformOverrides,
         source: postInput.source,
         status: postInput.status,
+        firstComment: postInput.firstComment ?? "",
       })
       .returning();
 
@@ -248,6 +300,7 @@ export class PostgresStore implements YanuStore {
                 status: t.status,
                 errorMessage: t.errorMessage,
                 scheduledAt: t.scheduledAt ?? null,
+                firstCommentStatus: t.firstCommentStatus ?? "none",
               })),
             )
             .returning()
@@ -263,6 +316,7 @@ export class PostgresStore implements YanuStore {
       platformOverrides: post.platformOverridesJson ?? {},
       source: post.source as PostSource,
       status: post.status as PostStatus,
+      firstComment: post.firstComment,
       createdAt: post.createdAt,
       updatedAt: post.updatedAt,
       media,
@@ -288,6 +342,7 @@ export class PostgresStore implements YanuStore {
       platformOverrides: post.platformOverridesJson ?? {},
       source: post.source as PostSource,
       status: post.status as PostStatus,
+      firstComment: post.firstComment,
       createdAt: post.createdAt,
       updatedAt: post.updatedAt,
       media,
@@ -329,6 +384,7 @@ export class PostgresStore implements YanuStore {
       platformOverrides: post.platformOverridesJson ?? {},
       source: post.source as PostSource,
       status: post.status as PostStatus,
+      firstComment: post.firstComment,
       createdAt: post.createdAt,
       updatedAt: post.updatedAt,
       media: mediaById.get(post.mediaAssetId) ?? null,
@@ -366,6 +422,17 @@ export class PostgresStore implements YanuStore {
         ...(patch.publishedAt !== undefined
           ? { publishedAt: patch.publishedAt }
           : {}),
+        ...(patch.removedAt !== undefined ? { removedAt: patch.removedAt } : {}),
+        ...(patch.checkedAt !== undefined ? { checkedAt: patch.checkedAt } : {}),
+        ...(patch.firstCommentStatus !== undefined
+          ? { firstCommentStatus: patch.firstCommentStatus }
+          : {}),
+        ...(patch.firstCommentId !== undefined
+          ? { firstCommentId: patch.firstCommentId }
+          : {}),
+        ...(patch.firstCommentError !== undefined
+          ? { firstCommentError: patch.firstCommentError }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(postTargets.id, targetId))
@@ -386,6 +453,178 @@ export class PostgresStore implements YanuStore {
         ),
       );
     return rows.map(mapTarget);
+  }
+
+  async claimFirstComment(targetId: string, opts?: { staleBefore?: Date }): Promise<boolean> {
+    const claimable = inArray(postTargets.firstCommentStatus, ["pending", "failed"]);
+    const rows = await getDb()
+      .update(postTargets)
+      .set({ firstCommentStatus: "posting", updatedAt: new Date() })
+      .where(
+        and(
+          eq(postTargets.id, targetId),
+          opts?.staleBefore
+            ? or(claimable, and(eq(postTargets.firstCommentStatus, "posting"), lt(postTargets.updatedAt, opts.staleBefore)))
+            : claimable,
+        ),
+      )
+      .returning({ id: postTargets.id });
+    return rows.length === 1;
+  }
+
+  async updatePost(id: string, patch: { title?: string; description?: string }): Promise<void> {
+    await getDb()
+      .update(posts)
+      .set({
+        ...(patch.title !== undefined ? { title: patch.title } : {}),
+        ...(patch.description !== undefined ? { description: patch.description } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(posts.id, id));
+  }
+
+  async upsertTrackedVideos(videos: TrackedVideoInput[]): Promise<void> {
+    if (videos.length === 0) return;
+    await getDb()
+      .insert(trackedVideos)
+      .values(videos)
+      .onConflictDoUpdate({
+        target: [trackedVideos.platform, trackedVideos.remotePostId],
+        // status/removedAt deliberately untouched: a removed video is never resurrected here.
+        set: {
+          title: sql`excluded.title`,
+          caption: sql`excluded.caption`,
+          remoteUrl: sql`excluded.remote_url`,
+          thumbnailUrl: sql`excluded.thumbnail_url`,
+          publishedAt: sql`excluded.published_at`,
+        },
+      });
+  }
+
+  async listTrackedVideos(
+    opts: { platform?: Platform; includeRemoved?: boolean } = {},
+  ): Promise<TrackedVideoRecord[]> {
+    const rows = await getDb()
+      .select()
+      .from(trackedVideos)
+      .where(
+        and(
+          opts.platform ? eq(trackedVideos.platform, opts.platform) : undefined,
+          opts.includeRemoved ? undefined : eq(trackedVideos.status, "live"),
+        ),
+      )
+      .orderBy(desc(trackedVideos.publishedAt));
+    const perPlatform = new Map<string, number>();
+    return rows
+      .filter((r) => {
+        const n = (perPlatform.get(r.platform) ?? 0) + 1;
+        perPlatform.set(r.platform, n);
+        return n <= 50;
+      })
+      .map(mapTracked);
+  }
+
+  async updateTrackedVideo(
+    platform: Platform,
+    remotePostId: string,
+    patch: TrackedVideoPatch,
+  ): Promise<void> {
+    await getDb()
+      .update(trackedVideos)
+      .set({
+        ...(patch.status !== undefined ? { status: patch.status } : {}),
+        ...(patch.removedAt !== undefined ? { removedAt: patch.removedAt } : {}),
+        ...(patch.checkedAt !== undefined ? { checkedAt: patch.checkedAt } : {}),
+      })
+      .where(and(eq(trackedVideos.platform, platform), eq(trackedVideos.remotePostId, remotePostId)));
+  }
+
+  async clearRemoved(): Promise<{ posts: number; trackedVideos: number }> {
+    const db = getDb();
+    // Posts with at least one non-tiktok target and none of them still live.
+    const deleted = await db
+      .delete(posts)
+      .where(
+        and(
+          sql`exists (select 1 from post_targets t where t.post_id = ${posts.id} and t.platform <> 'tiktok')`,
+          sql`not exists (select 1 from post_targets t where t.post_id = ${posts.id} and t.platform <> 'tiktok' and t.status <> 'removed')`,
+        ),
+      )
+      .returning({ id: posts.id });
+    const tracked = await db
+      .delete(trackedVideos)
+      .where(eq(trackedVideos.status, "removed"))
+      .returning({ id: trackedVideos.id });
+    return { posts: deleted.length, trackedVideos: tracked.length };
+  }
+
+  async upsertLatestMetrics(rows: MetricRow[]): Promise<void> {
+    if (rows.length === 0) return;
+    await getDb()
+      .insert(metricLatest)
+      .values(rows.map((r) => ({ platform: r.platform, subject: r.subject, fetchedAt: r.fetchedAt, ...metricColumnsOf(r) })))
+      .onConflictDoUpdate({
+        target: [metricLatest.platform, metricLatest.subject],
+        set: {
+          views: sql`excluded.views`,
+          likes: sql`excluded.likes`,
+          comments: sql`excluded.comments`,
+          shares: sql`excluded.shares`,
+          saves: sql`excluded.saves`,
+          reach: sql`excluded.reach`,
+          fetchedAt: sql`excluded.fetched_at`,
+        },
+      });
+  }
+
+  async listLatestMetrics(): Promise<MetricRow[]> {
+    const rows = await getDb().select().from(metricLatest);
+    return rows.map((r) => ({
+      platform: r.platform as Platform,
+      subject: r.subject,
+      fetchedAt: r.fetchedAt,
+      ...nullsToUndefined(r),
+    }));
+  }
+
+  async upsertMetricSnapshots(rows: MetricSnapshotRow[]): Promise<void> {
+    if (rows.length === 0) return;
+    await getDb()
+      .insert(metricSnapshots)
+      .values(rows.map((r) => ({ platform: r.platform, subject: r.subject, day: r.day, ...metricColumnsOf(r) })))
+      .onConflictDoUpdate({
+        target: [metricSnapshots.platform, metricSnapshots.subject, metricSnapshots.day],
+        set: {
+          views: sql`excluded.views`,
+          likes: sql`excluded.likes`,
+          comments: sql`excluded.comments`,
+          shares: sql`excluded.shares`,
+          saves: sql`excluded.saves`,
+          reach: sql`excluded.reach`,
+        },
+      });
+  }
+
+  async listMetricSnapshots(sinceDay: string): Promise<MetricSnapshotRow[]> {
+    const rows = await getDb()
+      .select()
+      .from(metricSnapshots)
+      .where(gte(metricSnapshots.day, sinceDay))
+      .orderBy(metricSnapshots.day);
+    return rows.map((r) => ({
+      platform: r.platform as Platform,
+      subject: r.subject,
+      day: r.day,
+      ...nullsToUndefined(r),
+    }));
+  }
+
+  async pruneMetricSnapshots(beforeDay: string): Promise<number> {
+    const rows = await getDb()
+      .delete(metricSnapshots)
+      .where(lt(metricSnapshots.day, beforeDay))
+      .returning({ day: metricSnapshots.day });
+    return rows.length;
   }
 
   async createApiKey(input: CreateApiKeyInput): Promise<ApiKeyRecord> {

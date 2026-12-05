@@ -9,12 +9,17 @@ import type {
   CreatePostInput,
   CreatePostTargetInput,
   MediaAssetRecord,
+  MetricRow,
+  MetricSnapshotRow,
   Platform,
   PlatformAccountRecord,
   PostRecord,
   PostStatus,
   PostTargetRecord,
   PostWithDetails,
+  TrackedVideoInput,
+  TrackedVideoPatch,
+  TrackedVideoRecord,
   UpdatePostTargetPatch,
   UpsertPlatformAccountInput,
   YanuStore,
@@ -26,6 +31,29 @@ interface SerializedStore {
   posts: PostRecord[];
   targets: PostTargetRecord[];
   apiKeys: ApiKeyRecord[];
+  trackedVideos: TrackedVideoRecord[];
+  metricLatest: MetricRow[];
+  metricSnapshots: MetricSnapshotRow[];
+}
+
+// Older store.json files predate these fields; fill defaults so reads stay type-correct.
+function normalizeState(state: SerializedStore): SerializedStore {
+  state.trackedVideos ??= [];
+  state.metricLatest ??= [];
+  state.metricSnapshots ??= [];
+  for (const p of state.posts) p.firstComment ??= "";
+  for (const t of state.targets) {
+    t.removedAt ??= null;
+    t.checkedAt ??= null;
+    t.firstCommentStatus ??= "none";
+    t.firstCommentId ??= null;
+    t.firstCommentError ??= null;
+  }
+  return state;
+}
+
+function metricKey(r: { platform: string; subject: string; day?: string }): string {
+  return `${r.platform}|${r.subject}|${r.day ?? ""}`;
 }
 
 function reviveDates<T>(obj: T): T {
@@ -234,6 +262,7 @@ function buildSeedState(): SerializedStore {
         platformOverrides: {},
         source: "web",
         status: "published",
+        firstComment: "",
         createdAt: oneHourAgo,
         updatedAt: oneHourAgo,
       },
@@ -250,6 +279,11 @@ function buildSeedState(): SerializedStore {
         errorMessage: null,
         scheduledAt: null,
         publishedAt: oneHourAgo,
+        removedAt: null,
+        checkedAt: null,
+        firstCommentStatus: "none",
+        firstCommentId: null,
+        firstCommentError: null,
         updatedAt: oneHourAgo,
       },
       {
@@ -263,6 +297,11 @@ function buildSeedState(): SerializedStore {
         errorMessage: null,
         scheduledAt: null,
         publishedAt: oneHourAgo,
+        removedAt: null,
+        checkedAt: null,
+        firstCommentStatus: "none",
+        firstCommentId: null,
+        firstCommentError: null,
         updatedAt: oneHourAgo,
       },
       {
@@ -276,10 +315,18 @@ function buildSeedState(): SerializedStore {
         errorMessage: null,
         scheduledAt: null,
         publishedAt: oneHourAgo,
+        removedAt: null,
+        checkedAt: null,
+        firstCommentStatus: "none",
+        firstCommentId: null,
+        firstCommentError: null,
         updatedAt: oneHourAgo,
       },
     ],
     apiKeys: [],
+    trackedVideos: [],
+    metricLatest: [],
+    metricSnapshots: [],
   };
 }
 
@@ -297,12 +344,12 @@ export class LocalDemoStore implements YanuStore {
     if (!fs.existsSync(this.filePath)) {
       const initial: SerializedStore = this.seedIfMissing
         ? buildSeedState()
-        : { accounts: [], media: [], posts: [], targets: [], apiKeys: [] };
-      this.writeState(initial);
+        : { accounts: [], media: [], posts: [], targets: [], apiKeys: [], trackedVideos: [], metricLatest: [], metricSnapshots: [] };
+      this.writeState(normalizeState(initial));
       return initial;
     }
     const raw = fs.readFileSync(this.filePath, "utf8");
-    return reviveDates(JSON.parse(raw) as SerializedStore);
+    return normalizeState(reviveDates(JSON.parse(raw) as SerializedStore));
   }
 
   private writeState(state: SerializedStore): void {
@@ -403,6 +450,7 @@ export class LocalDemoStore implements YanuStore {
     const post: PostRecord = {
       id: randomUUID(),
       ...postInput,
+      firstComment: postInput.firstComment ?? "",
       createdAt: now,
       updatedAt: now,
     };
@@ -419,6 +467,11 @@ export class LocalDemoStore implements YanuStore {
       errorMessage: t.errorMessage,
       scheduledAt: t.scheduledAt ?? null,
       publishedAt: null,
+      removedAt: null,
+      checkedAt: null,
+      firstCommentStatus: t.firstCommentStatus ?? "none",
+      firstCommentId: null,
+      firstCommentError: null,
       updatedAt: now,
     }));
     state.targets.push(...targets);
@@ -474,6 +527,13 @@ export class LocalDemoStore implements YanuStore {
       target.errorMessage = patch.errorMessage;
     if (patch.scheduledAt !== undefined) target.scheduledAt = patch.scheduledAt;
     if (patch.publishedAt !== undefined) target.publishedAt = patch.publishedAt;
+    if (patch.removedAt !== undefined) target.removedAt = patch.removedAt;
+    if (patch.checkedAt !== undefined) target.checkedAt = patch.checkedAt;
+    if (patch.firstCommentStatus !== undefined)
+      target.firstCommentStatus = patch.firstCommentStatus;
+    if (patch.firstCommentId !== undefined) target.firstCommentId = patch.firstCommentId;
+    if (patch.firstCommentError !== undefined)
+      target.firstCommentError = patch.firstCommentError;
     target.updatedAt = new Date();
     this.writeState(state);
     return target;
@@ -488,6 +548,130 @@ export class LocalDemoStore implements YanuStore {
         t.scheduledAt != null &&
         t.scheduledAt.getTime() <= nowMs,
     );
+  }
+
+  async claimFirstComment(targetId: string, opts?: { staleBefore?: Date }): Promise<boolean> {
+    const state = this.readState();
+    const target = state.targets.find((t) => t.id === targetId);
+    const stale =
+      target?.firstCommentStatus === "posting" &&
+      opts?.staleBefore !== undefined &&
+      new Date(target.updatedAt).getTime() < opts.staleBefore.getTime();
+    if (!target || (target.firstCommentStatus !== "pending" && target.firstCommentStatus !== "failed" && !stale)) {
+      return false;
+    }
+    target.firstCommentStatus = "posting";
+    target.updatedAt = new Date();
+    this.writeState(state);
+    return true;
+  }
+
+  async updatePost(id: string, patch: { title?: string; description?: string }): Promise<void> {
+    const state = this.readState();
+    const post = state.posts.find((p) => p.id === id);
+    if (!post) return;
+    if (patch.title !== undefined) post.title = patch.title;
+    if (patch.description !== undefined) post.description = patch.description;
+    post.updatedAt = new Date();
+    this.writeState(state);
+  }
+
+  async upsertTrackedVideos(videos: TrackedVideoInput[]): Promise<void> {
+    const state = this.readState();
+    for (const v of videos) {
+      const existing = state.trackedVideos.find(
+        (t) => t.platform === v.platform && t.remotePostId === v.remotePostId,
+      );
+      if (existing) {
+        Object.assign(existing, { ...v, status: existing.status });
+      } else {
+        state.trackedVideos.push({ ...v, id: randomUUID(), status: "live", removedAt: null, checkedAt: null });
+      }
+    }
+    this.writeState(state);
+  }
+
+  async listTrackedVideos(
+    opts: { platform?: Platform; includeRemoved?: boolean } = {},
+  ): Promise<TrackedVideoRecord[]> {
+    const rows = this.readState()
+      .trackedVideos.filter((t) => !opts.platform || t.platform === opts.platform)
+      .filter((t) => opts.includeRemoved || t.status === "live")
+      .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
+    const perPlatform = new Map<Platform, number>();
+    return rows.filter((t) => {
+      const n = (perPlatform.get(t.platform) ?? 0) + 1;
+      perPlatform.set(t.platform, n);
+      return n <= 50;
+    });
+  }
+
+  async updateTrackedVideo(
+    platform: Platform,
+    remotePostId: string,
+    patch: TrackedVideoPatch,
+  ): Promise<void> {
+    const state = this.readState();
+    const video = state.trackedVideos.find(
+      (t) => t.platform === platform && t.remotePostId === remotePostId,
+    );
+    if (!video) return;
+    if (patch.status !== undefined) video.status = patch.status;
+    if (patch.removedAt !== undefined) video.removedAt = patch.removedAt;
+    if (patch.checkedAt !== undefined) video.checkedAt = patch.checkedAt;
+    this.writeState(state);
+  }
+
+  async clearRemoved(): Promise<{ posts: number; trackedVideos: number }> {
+    const state = this.readState();
+    const removedPostIds = new Set(
+      state.posts
+        .filter((p) => {
+          const real = state.targets.filter((t) => t.postId === p.id && t.platform !== "tiktok");
+          return real.length > 0 && real.every((t) => t.status === "removed");
+        })
+        .map((p) => p.id),
+    );
+    const trackedBefore = state.trackedVideos.length;
+    state.posts = state.posts.filter((p) => !removedPostIds.has(p.id));
+    state.targets = state.targets.filter((t) => !removedPostIds.has(t.postId));
+    state.trackedVideos = state.trackedVideos.filter((t) => t.status !== "removed");
+    this.writeState(state);
+    return { posts: removedPostIds.size, trackedVideos: trackedBefore - state.trackedVideos.length };
+  }
+
+  async upsertLatestMetrics(rows: MetricRow[]): Promise<void> {
+    const state = this.readState();
+    const byKey = new Map(state.metricLatest.map((r) => [metricKey(r), r]));
+    for (const r of rows) byKey.set(metricKey(r), r);
+    state.metricLatest = [...byKey.values()];
+    this.writeState(state);
+  }
+
+  async listLatestMetrics(): Promise<MetricRow[]> {
+    return this.readState().metricLatest;
+  }
+
+  async upsertMetricSnapshots(rows: MetricSnapshotRow[]): Promise<void> {
+    const state = this.readState();
+    const byKey = new Map(state.metricSnapshots.map((r) => [metricKey(r), r]));
+    for (const r of rows) byKey.set(metricKey(r), r);
+    state.metricSnapshots = [...byKey.values()];
+    this.writeState(state);
+  }
+
+  async listMetricSnapshots(sinceDay: string): Promise<MetricSnapshotRow[]> {
+    return this.readState()
+      .metricSnapshots.filter((r) => r.day >= sinceDay)
+      .sort((a, b) => a.day.localeCompare(b.day));
+  }
+
+  async pruneMetricSnapshots(beforeDay: string): Promise<number> {
+    const state = this.readState();
+    const before = state.metricSnapshots.length;
+    state.metricSnapshots = state.metricSnapshots.filter((r) => r.day >= beforeDay);
+    this.writeState(state);
+    return before - state.metricSnapshots.length;
   }
 
   async createApiKey(input: CreateApiKeyInput): Promise<ApiKeyRecord> {

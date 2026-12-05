@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSubmitActionLabel,
+  commentPlatformFilters,
+  filterCommentsByPlatform,
   defaultSelectedPlatforms,
   formatDurationSec,
   formatFileSizeBytes,
@@ -52,5 +54,23 @@ describe("composer UI helpers", () => {
         facebook: "2026-12-03T14:00:00.000Z",
       }),
     ).toBe("Publish 1 · Schedule 2");
+  });
+
+  it("filterCommentsByPlatform keeps all for 'all' and only the chosen platform otherwise", () => {
+    const comments = [
+      { id: "1", platform: "youtube" as const },
+      { id: "2", platform: "facebook" as const },
+      { id: "3", platform: "youtube" as const },
+    ];
+    expect(filterCommentsByPlatform(comments, "all")).toEqual(comments);
+    expect(filterCommentsByPlatform(comments, "youtube").map((c) => c.id)).toEqual(["1", "3"]);
+  });
+
+  it("commentPlatformFilters prepends 'all' and drops tiktok", () => {
+    expect(commentPlatformFilters(["youtube", "facebook", "tiktok"])).toEqual([
+      "all",
+      "youtube",
+      "facebook",
+    ]);
   });
 });

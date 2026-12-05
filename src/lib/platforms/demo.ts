@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type {
   MediaAssetRecord,
+  MetricValues,
   Platform,
   PlatformAccountRecord,
 } from "@/lib/store/types";
 import type { FormattedPlatformPost } from "./formatter";
 import type {
+  ManageResult,
   OAuthExchangeResult,
   PlatformAdapter,
   PlatformCapabilities,
@@ -17,8 +19,26 @@ import type {
 
 const demoCommentsStore = new Map<string, PlatformComment[]>();
 const demoContainers = new Map<string, { checks: number }>();
+const demoDeleted = new Set<string>();
 
-const DEMO_CAPABILITIES: Record<Platform, PlatformCapabilities> = {
+/** Deterministic fake numbers so demo metrics are stable between refreshes. */
+function demoMetrics(remotePostId: string): MetricValues {
+  const seed = [...remotePostId].reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const views = 500 + seed * 13;
+  return { views, likes: Math.round(views / 12), comments: Math.round(views / 90) };
+}
+
+const EDIT_CAPS: Record<Platform, [boolean, boolean, boolean]> = {
+  youtube: [true, true, true],
+  facebook: [false, true, true],
+  instagram: [false, false, true],
+  tiktok: [false, false, false],
+};
+
+const DEMO_CAPABILITIES: Record<
+  Platform,
+  Omit<PlatformCapabilities, "canEditTitle" | "canEditDescription" | "canDelete">
+> = {
   youtube: {
     platform: "youtube",
     label: "YouTube Shorts",
@@ -62,7 +82,12 @@ function commentKey(platform: Platform, remotePostId: string): string {
 export function createDemoAdapter(platform: Platform): PlatformAdapter {
   return {
     platform,
-    capabilities: DEMO_CAPABILITIES[platform],
+    capabilities: {
+      ...DEMO_CAPABILITIES[platform],
+      canEditTitle: EDIT_CAPS[platform][0],
+      canEditDescription: EDIT_CAPS[platform][1],
+      canDelete: EDIT_CAPS[platform][2],
+    },
 
     isConfigured(): boolean {
       return true;
@@ -241,5 +266,33 @@ export function createDemoAdapter(platform: Platform): PlatformAdapter {
       demoCommentsStore.set(key, [...existing, created]);
       return { supported: true, comment: created };
     },
+    ...(platform === "tiktok"
+      ? {}
+      : {
+          async getVideoStatus(_account: PlatformAccountRecord, remotePostId: string) {
+            return demoDeleted.has(commentKey(platform, remotePostId)) ? "missing" : "live";
+          },
+          async getVideoMetrics(_account: PlatformAccountRecord, remotePostIds: string[]) {
+            return Object.fromEntries(remotePostIds.map((id) => [id, demoMetrics(id)]));
+          },
+          async getAccountMetrics() {
+            return {
+              lifetime: { views: 48_200, likes: 3_904, comments: 412 },
+              last28: { views: 12_400, likes: 980, comments: 96 },
+              prev28: { views: 10_100, likes: 870, comments: 88 },
+            };
+          },
+          async updateVideo(): Promise<ManageResult> {
+            // Mirror the real platforms: Instagram captions cannot be edited via the API.
+            if (platform === "instagram") {
+              return { ok: false, unsupported: true, error: "Captions can only be changed in the Instagram app" };
+            }
+            return { ok: true };
+          },
+          async deleteVideo(_account: PlatformAccountRecord, remotePostId: string): Promise<ManageResult> {
+            demoDeleted.add(commentKey(platform, remotePostId));
+            return { ok: true };
+          },
+        }),
   };
 }

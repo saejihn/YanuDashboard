@@ -349,3 +349,148 @@ describe("platform adapters", () => {
     });
   });
 });
+
+function routeFetch(routes: Array<[RegExp, (url: string, init?: RequestInit) => Response]>) {
+  const calls: string[] = [];
+  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push(`${init?.method ?? "GET"} ${url}`);
+    for (const [re, handler] of routes) if (re.test(url)) return handler(url, init);
+    throw new Error(`Unexpected fetch: ${url}`);
+  });
+  globalThis.fetch = fn as unknown as typeof fetch;
+  return calls;
+}
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+describe("adapter status, metrics and management", () => {
+  it("YouTube getVideoMetrics batches 60 ids into 2 videos.list calls and parses numbers", async () => {
+    const calls = routeFetch([
+      [/youtube\/v3\/videos\?/, (url) => {
+        const ids = new URL(url).searchParams.get("id")!.split(",");
+        return json({ items: ids.map((id) => ({ id, statistics: { viewCount: "10", likeCount: "2", commentCount: "1" } })) });
+      }],
+    ]);
+    const ids = Array.from({ length: 60 }, (_, i) => `v${i}`);
+    const out = await youtubeAdapter.getVideoMetrics!(makeAccount("youtube"), ids);
+    expect(calls.filter((c) => c.includes("/videos?"))).toHaveLength(2);
+    expect(out.v59).toEqual({ views: 10, likes: 2, comments: 1 });
+  });
+
+  it("YouTube getVideoStatus: empty items is missing; 500 and 401 are unknown", async () => {
+    routeFetch([[/videos\?/, () => json({ items: [] })]]);
+    expect(await youtubeAdapter.getVideoStatus!(makeAccount("youtube"), "gone")).toBe("missing");
+    routeFetch([[/videos\?/, () => json({ error: { message: "boom" } }, 500)]]);
+    expect(await youtubeAdapter.getVideoStatus!(makeAccount("youtube"), "x")).toBe("unknown");
+    routeFetch([[/videos\?/, () => json({ error: { message: "auth" } }, 401)]]);
+    expect(await youtubeAdapter.getVideoStatus!(makeAccount("youtube"), "x")).toBe("unknown");
+  });
+
+  it("Facebook getVideoStatus: code 100 is missing only when the Page is still readable", async () => {
+    const account = makeAccount("facebook", { pageId: "page_1" });
+    routeFetch([
+      [/\/vid_1\?/, () => json({ error: { code: 100, message: "does not exist" } }, 400)],
+      [/\/page_1\?/, () => json({ id: "page_1" })],
+    ]);
+    expect(await facebookAdapter.getVideoStatus!(account, "vid_1")).toBe("missing");
+    routeFetch([
+      [/\/vid_1\?/, () => json({ error: { code: 100, message: "does not exist" } }, 400)],
+      [/\/page_1\?/, () => json({ error: { code: 190, message: "token" } }, 400)],
+    ]);
+    expect(await facebookAdapter.getVideoStatus!(account, "vid_1")).toBe("unknown");
+  });
+
+  it("Instagram getVideoStatus: code 100 is missing only when the account is still readable", async () => {
+    const account = makeAccount("instagram", { igUserId: "ig_1" });
+    routeFetch([
+      [/\/m_1\?/, () => json({ error: { code: 100, message: "does not exist" } }, 400)],
+      [/\/ig_1\?/, () => json({ id: "ig_1" })],
+    ]);
+    expect(await instagramAdapter.getVideoStatus!(account, "m_1")).toBe("missing");
+    routeFetch([
+      [/\/m_1\?/, () => json({ error: { code: 100, message: "cannot be loaded due to missing permissions" } }, 400)],
+      [/\/ig_1\?/, () => json({ error: { code: 190, message: "token" } }, 400)],
+    ]);
+    expect(await instagramAdapter.getVideoStatus!(account, "m_1")).toBe("unknown");
+  });
+
+  it("Instagram getVideoMetrics keeps likes/comments when insights permission is missing", async () => {
+    routeFetch([
+      [/\/insights\?/, () => json({ error: { code: 10, message: "permission" } }, 403)],
+      [/\/m_1\?/, () => json({ id: "m_1", like_count: 4, comments_count: 2 })],
+    ]);
+    const out = await instagramAdapter.getVideoMetrics!(makeAccount("instagram", { igUserId: "ig_1" }), ["m_1"]);
+    expect(out.m_1.likes).toBe(4);
+    expect(out.m_1.comments).toBe(2);
+    expect(out.m_1.views).toBeUndefined();
+  });
+
+  it("Instagram updateVideo is unsupported and makes no request", async () => {
+    const calls = routeFetch([]);
+    const res = await instagramAdapter.updateVideo!(makeAccount("instagram"), "m_1", { description: "x" });
+    expect(res).toMatchObject({ ok: false, unsupported: true });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("Demo adapter implements status, metrics, account metrics, edit and delete", async () => {
+    const demo = createDemoAdapter("youtube");
+    const account = makeAccount("youtube");
+    expect(await demo.getVideoStatus!(account, "yt_demo_vid_101")).toBe("live");
+    const m = await demo.getVideoMetrics!(account, ["a", "b"]);
+    expect(typeof m.a.views).toBe("number");
+    expect((await demo.getAccountMetrics!(account)).lifetime.views).toBeGreaterThan(0);
+    expect(await demo.updateVideo!(account, "a", { title: "t" })).toEqual({ ok: true });
+    expect(await demo.deleteVideo!(account, "a")).toEqual({ ok: true });
+    expect(await demo.getVideoStatus!(account, "a")).toBe("missing");
+    expect(demo.capabilities.canDelete).toBe(true);
+  });
+
+  it("YouTube listRecentPosts reads the uploads playlist (2 quota units), not search (100)", async () => {
+    const calls = routeFetch([
+      [/\/channels\?/, () => json({ items: [{ contentDetails: { relatedPlaylists: { uploads: "UU_1" } } }] })],
+      [/\/playlistItems\?/, () =>
+        json({
+          items: [
+            {
+              snippet: { title: "Clip", description: "d", publishedAt: "2026-12-01T00:00:00Z", resourceId: { videoId: "v1" }, thumbnails: { medium: { url: "t" } } },
+              contentDetails: { videoId: "v1", videoPublishedAt: "2026-12-01T00:00:00Z" },
+            },
+          ],
+        })],
+    ]);
+    const posts = await youtubeAdapter.listRecentPosts(makeAccount("youtube"), 50);
+    expect(calls.some((c) => c.includes("/search?"))).toBe(false);
+    expect(calls.find((c) => c.includes("/playlistItems?"))).toContain("maxResults=50");
+    expect(posts).toEqual([
+      expect.objectContaining({ remotePostId: "v1", title: "Clip", remoteUrl: "https://youtube.com/shorts/v1" }),
+    ]);
+  });
+
+  it("cuts titles on whole characters so emoji are never split", async () => {
+    const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    const caption = `${"a".repeat(59)}😀 more text`;
+    routeFetch([
+      [/video_reels\?/, () => json({ data: [{ id: "f1", description: caption, permalink_url: "/reel/f1", created_time: "2026-12-04T13:18:13+0000" }] })],
+      [/\/media\?/, () => json({ data: [{ id: "i1", caption, permalink: "https://instagram.com/p/i1", timestamp: "2026-12-04T13:18:13+0000" }] })],
+    ]);
+    const [fb] = await facebookAdapter.listRecentPosts(makeAccount("facebook", { pageId: "p1" }), 5);
+    const [ig] = await instagramAdapter.listRecentPosts(makeAccount("instagram", { igUserId: "u1" }), 5);
+    expect(LONE_SURROGATE.test(fb.title)).toBe(false);
+    expect(LONE_SURROGATE.test(ig.title)).toBe(false);
+    expect(Array.from(fb.title)).toHaveLength(60);
+    const yt = formatPostForPlatform("youtube", { title: "b".repeat(99) + "😀😀", description: "", hashtags: [] });
+    expect(LONE_SURROGATE.test(yt.title ?? "")).toBe(false);
+  });
+
+  it("Facebook getVideoMetrics reads likes and comments from the video and tolerates missing read_insights", async () => {
+    routeFetch([
+      [/video_insights\?/, () => json({ error: { code: 200, message: "read_insights permission missing" } }, 403)],
+      [/\/v1\?fields=likes\.summary\(true\)/, () =>
+        json({ likes: { data: [], summary: { total_count: 14 } }, comments: { data: [], summary: { total_count: 2 } }, id: "v1" })],
+    ]);
+    const out = await facebookAdapter.getVideoMetrics!(makeAccount("facebook", { pageId: "p1" }), ["v1"]);
+    expect(out.v1).toEqual({ likes: 14, comments: 2 });
+  });
+});
+
