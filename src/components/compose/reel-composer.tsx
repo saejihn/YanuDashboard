@@ -638,7 +638,7 @@ export function ReelComposer() {
               </label>
               <span
                 className={`font-mono-tabular text-[12px] ${
-                  firstComment.length > 2200 ? "text-[#c2410c]" : "text-[#8c92a8]"
+                  firstComment.length > 2200 ? "text-[#b83c44]" : "text-[#8c92a8]"
                 }`}
               >
                 {firstComment.length} / 2200

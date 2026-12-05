@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import {
+  BarChart3,
   Calendar,
   Clapperboard,
   KeyRound,
@@ -45,6 +46,7 @@ export interface PlatformSummary {
 const NAV_ITEMS = [
   { href: "/", label: "Compose", icon: Clapperboard },
   { href: "/posts", label: "Posts and comments", icon: MessageSquare },
+  { href: "/metrics", label: "Metrics", icon: BarChart3 },
   { href: "/connections", label: "Connections", icon: Link2 },
   { href: "/connectors", label: "AI connectors", icon: KeyRound },
 ];

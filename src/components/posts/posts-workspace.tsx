@@ -12,6 +12,7 @@ import {
 import type { Platform } from "@/lib/store/types";
 import { PlatformBadge } from "@/components/ui/platform-badge";
 import { VideoManagePanel } from "./video-manage-panel";
+import { VideoMetricsStrip } from "./video-metrics-strip";
 import {
   commentPlatformFilters,
   filterCommentsByPlatform,
@@ -167,6 +168,14 @@ export function PostsWorkspace() {
           );
           return fresh ? { kind: "remote", post: fresh } : prev;
         }
+        // Deep link from the Metrics page: /posts?postId= or /posts?platform=&remotePostId=
+        const q = new URLSearchParams(window.location.search);
+        const linkedPost = data.posts.find((p) => p.id === q.get("postId"));
+        if (linkedPost) return { kind: "studio", post: linkedPost };
+        const linkedRemote = data.remotePosts.find(
+          (r) => r.platform === q.get("platform") && r.remotePostId === q.get("remotePostId"),
+        );
+        if (linkedRemote) return { kind: "remote", post: linkedRemote };
         if (data.posts[0]) return { kind: "studio", post: data.posts[0] };
         if (data.remotePosts[0])
           return { kind: "remote", post: data.remotePosts[0] };
@@ -298,7 +307,7 @@ export function PostsWorkspace() {
               type="button"
               disabled={clearing}
               onClick={() => void handleClearRemoved()}
-              className="aero-btn-secondary flex h-8 items-center rounded-[9px] px-3 text-[12px] text-[#b4424b] disabled:opacity-50"
+              className="aero-btn-secondary flex h-8 items-center rounded-[9px] px-3 text-[12px] text-[#b83c44] disabled:opacity-50"
             >
               Clear removed ({removedCount})
             </button>
@@ -368,7 +377,7 @@ export function PostsWorkspace() {
                         />
                         <PlatformBadge platform={t.platform} />
                         {t.status === "removed" ? (
-                          <span className="text-[#b4424b]">removed</span>
+                          <span className="text-[#b83c44]">removed</span>
                         ) : null}
                         {t.status === "scheduled" && t.scheduledAt ? (
                           <span className="font-mono-tabular text-[#8c92a8]">
@@ -504,6 +513,17 @@ export function PostsWorkspace() {
               </div>
             </div>
 
+            {/* Per-platform numbers for this video */}
+            <VideoMetricsStrip
+              videos={
+                selected.kind === "studio"
+                  ? selected.post.targets
+                      .filter((t) => t.remotePostId && t.platform !== "tiktok")
+                      .map((t) => ({ platform: t.platform, remotePostId: t.remotePostId! }))
+                  : [{ platform: selected.post.platform, remotePostId: selected.post.remotePostId }]
+              }
+            />
+
             {/* Edit / delete the live copies */}
             <VideoManagePanel
               videos={
@@ -544,10 +564,10 @@ export function PostsWorkspace() {
                       <li key={t.id} className="flex flex-wrap items-center gap-2">
                         <PlatformBadge platform={t.platform} />
                         {t.firstCommentStatus === "posted" ? (
-                          <span className="text-[#2f855a]">Posted</span>
+                          <span className="text-[#237859]">Posted</span>
                         ) : t.firstCommentStatus === "failed" ? (
                           <>
-                            <span className="text-[#c2410c]" title={t.firstCommentError ?? undefined}>
+                            <span className="text-[#b83c44]" title={t.firstCommentError ?? undefined}>
                               Failed{t.firstCommentError ? `: ${t.firstCommentError}` : ""}
                             </span>
                             <button
@@ -732,7 +752,7 @@ export function PostsWorkspace() {
 
 function RemovedTag({ platform, at }: { platform: Platform; at?: string | null }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-[6px] bg-[#fbeaec] px-1.5 py-0.5 text-[11px] text-[#b4424b]">
+    <span className="inline-flex items-center gap-1 rounded-[6px] bg-[#fdecee] px-1.5 py-0.5 text-[11px] text-[#b83c44]">
       Removed on {PLATFORM_LABELS[platform]}
       {at ? ` · ${formatDate(at)}` : ""}
     </span>

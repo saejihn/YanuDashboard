@@ -9,6 +9,7 @@ import {
   postCommentForTarget,
 } from "@/lib/services/comments";
 import { deleteVideos, editVideo } from "@/lib/services/manage";
+import { getMetricsDashboard, refreshMetrics } from "@/lib/services/metrics";
 import {
   createAndStartPublish,
   executePostTargets,
@@ -226,6 +227,14 @@ export async function executeMcpTool(
       }
     }
 
+    case "get_metrics": {
+      if (!hasScope(scopes, "posts:read")) {
+        return errText("Missing required scope: posts:read");
+      }
+      await refreshMetrics({ maxAgeMinutes: 15 });
+      return okJson(await getMetricsDashboard());
+    }
+
     case "edit_video": {
       if (!hasScope(scopes, "posts:write")) {
         return errText("Missing required scope: posts:write");
@@ -365,6 +374,13 @@ export function createYanuMcpServer(scopes: ApiScope[]): McpServer {
       parent_comment_id: z.string().optional(),
     },
     async (args) => executeMcpTool(scopes, "post_comment", args),
+  );
+
+  server.tool(
+    "get_metrics",
+    "Channel-wide totals (lifetime and last 28 days) and per-video views, likes and comments for YouTube, Facebook and Instagram.",
+    {},
+    async () => executeMcpTool(scopes, "get_metrics", {}),
   );
 
   server.tool(

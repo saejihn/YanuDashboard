@@ -142,7 +142,7 @@ export function VideoManagePanel({
                 setResults([]);
                 setMode("delete");
               }}
-              className="inline-flex items-center gap-1 rounded-[7px] border border-[#f1c7cb] bg-[#fdf3f4] px-2 py-0.5 text-[#b4424b]"
+              className="inline-flex items-center gap-1 rounded-[7px] border border-[#f0c0c4] bg-[#fdecee] px-2 py-0.5 text-[#b83c44]"
             >
               <Trash2 className="h-3 w-3" strokeWidth={1.5} />
               Delete…
@@ -216,9 +216,9 @@ export function VideoManagePanel({
         <div
           role="dialog"
           aria-label="Delete video"
-          className="mt-3 space-y-2 rounded-[9px] border border-[#f1c7cb] bg-[#fdf3f4] p-2.5"
+          className="mt-3 space-y-2 rounded-[9px] border border-[#f0c0c4] bg-[#fdecee] p-2.5"
         >
-          <p className="text-[#8a2f37]">
+          <p className="text-[#b83c44]">
             Delete this video from the platforms you tick. This cannot be undone.
           </p>
           {deletable.map((v) => (
@@ -265,7 +265,7 @@ export function VideoManagePanel({
           {results.map((r) => (
             <li key={r.platform} className="flex items-center gap-1.5">
               <PlatformBadge platform={r.platform} showLabel={false} />
-              <span className={r.ok ? "text-[#2f855a]" : "text-[#c2410c]"}>
+              <span className={r.ok ? "text-[#237859]" : "text-[#b83c44]"}>
                 {r.ok ? "Done" : r.error ?? "Failed"}
               </span>
             </li>
