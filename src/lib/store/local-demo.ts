@@ -550,10 +550,14 @@ export class LocalDemoStore implements YanuStore {
     );
   }
 
-  async claimFirstComment(targetId: string): Promise<boolean> {
+  async claimFirstComment(targetId: string, opts?: { staleBefore?: Date }): Promise<boolean> {
     const state = this.readState();
     const target = state.targets.find((t) => t.id === targetId);
-    if (!target || (target.firstCommentStatus !== "pending" && target.firstCommentStatus !== "failed")) {
+    const stale =
+      target?.firstCommentStatus === "posting" &&
+      opts?.staleBefore !== undefined &&
+      new Date(target.updatedAt).getTime() < opts.staleBefore.getTime();
+    if (!target || (target.firstCommentStatus !== "pending" && target.firstCommentStatus !== "failed" && !stale)) {
       return false;
     }
     target.firstCommentStatus = "posting";

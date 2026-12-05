@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   apiKeys,
@@ -455,14 +455,17 @@ export class PostgresStore implements YanuStore {
     return rows.map(mapTarget);
   }
 
-  async claimFirstComment(targetId: string): Promise<boolean> {
+  async claimFirstComment(targetId: string, opts?: { staleBefore?: Date }): Promise<boolean> {
+    const claimable = inArray(postTargets.firstCommentStatus, ["pending", "failed"]);
     const rows = await getDb()
       .update(postTargets)
       .set({ firstCommentStatus: "posting", updatedAt: new Date() })
       .where(
         and(
           eq(postTargets.id, targetId),
-          inArray(postTargets.firstCommentStatus, ["pending", "failed"]),
+          opts?.staleBefore
+            ? or(claimable, and(eq(postTargets.firstCommentStatus, "posting"), lt(postTargets.updatedAt, opts.staleBefore)))
+            : claimable,
         ),
       )
       .returning({ id: postTargets.id });

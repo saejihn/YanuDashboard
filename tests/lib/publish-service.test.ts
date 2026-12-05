@@ -365,6 +365,7 @@ describe("publish service", () => {
             ...demo,
             postComment: async (account, remotePostId, text) => {
               calls.push({ platform, remotePostId, text });
+              await new Promise((r) => setTimeout(r, 20)); // like a real network call
               if (failNext) {
                 failNext = false;
                 return { supported: true, errorCode: "API_ERROR", errorMessage: "Comments are turned off" };
@@ -440,6 +441,57 @@ describe("publish service", () => {
       const retried = await retryFirstComment(created.id, "youtube", opts);
       expect(retried?.targets[0].firstCommentStatus).toBe("posted");
       expect(calls).toHaveLength(2);
+    });
+
+    it("two retries at once post the comment only once", async () => {
+      const store = setupDemoStore();
+      const media = await stageMedia(store);
+      const { calls, opts } = spyAdapters(true);
+      const created = await createAndStartPublish({
+        mediaAssetId: media.id, description: "", hashtags: [], platforms: ["youtube"], firstComment: "hi",
+      });
+      await executePostTargets(created.id, opts);
+      // Reproduce the race: the second retry read "failed", but its write lands while the first is posting.
+      const realUpdate = store.updatePostTarget.bind(store);
+      let pendingWrites = 0;
+      store.updatePostTarget = async (id, patch) => {
+        if (patch.firstCommentStatus === "pending" && ++pendingWrites === 2) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        return realUpdate(id, patch);
+      };
+      await Promise.allSettled([
+        retryFirstComment(created.id, "youtube", opts),
+        retryFirstComment(created.id, "youtube", opts),
+      ]);
+      store.updatePostTarget = realUpdate;
+      // One failed attempt at publish, then exactly one successful retry.
+      expect(calls).toHaveLength(2);
+      const after = await store.getPostWithTargets(created.id);
+      expect(after?.targets[0].firstCommentStatus).toBe("posted");
+    });
+
+    it("a first comment stuck in posting can be retried once it is stale, not before", async () => {
+      const store = setupDemoStore();
+      const media = await stageMedia(store);
+      const { calls, opts } = spyAdapters(true);
+      const created = await createAndStartPublish({
+        mediaAssetId: media.id, description: "", hashtags: [], platforms: ["youtube"], firstComment: "hi",
+      });
+      const done = await executePostTargets(created.id, opts);
+      // Simulate a crash right after the claim.
+      await store.updatePostTarget(done!.targets[0].id, { firstCommentStatus: "posting" });
+      await expect(retryFirstComment(created.id, "youtube", opts)).rejects.toThrow(/retry/i);
+
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(Date.now() + 6 * 60_000);
+        const retried = await retryFirstComment(created.id, "youtube", opts);
+        expect(retried?.targets[0].firstCommentStatus).toBe("posted");
+        expect(calls).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("does nothing when no first comment was given", async () => {

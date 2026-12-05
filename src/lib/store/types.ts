@@ -256,7 +256,11 @@ export interface YanuStore {
   ): Promise<PostTargetRecord | null>;
   listDueScheduledTargets(now?: Date): Promise<PostTargetRecord[]>;
   /** pending|failed -> posting; true only for the caller that changed it. */
-  claimFirstComment(targetId: string): Promise<boolean>;
+  /**
+   * Atomically moves a first comment from pending/failed to posting; true when this caller won.
+   * With `staleBefore`, a comment stuck in posting since before that time can also be claimed.
+   */
+  claimFirstComment(targetId: string, opts?: { staleBefore?: Date }): Promise<boolean>;
   updatePost(id: string, patch: { title?: string; description?: string }): Promise<void>;
 
   upsertTrackedVideos(videos: TrackedVideoInput[]): Promise<void>;

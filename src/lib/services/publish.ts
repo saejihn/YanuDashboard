@@ -519,28 +519,42 @@ export async function postPendingFirstComments(
 
   for (const target of ready) {
     if (!(await store.claimFirstComment(target.id))) continue;
-    try {
-      const account = accountByPlatform.get(target.platform);
-      if (!account) throw new Error(`No ${target.platform} account connected`);
-      const adapter = opts?.adapterOverride?.(target.platform) ?? getPlatformAdapter(target.platform);
-      const fresh = await ensureFreshAccountToken(account, adapter);
-      const result = await adapter.postComment(fresh, target.remotePostId!, post.firstComment);
-      if (!result.comment) {
-        throw new Error(result.errorMessage ?? "The platform did not accept the comment");
-      }
-      await store.updatePostTarget(target.id, {
-        firstCommentStatus: "posted",
-        firstCommentId: result.comment.id,
-        firstCommentError: null,
-      });
-    } catch (err) {
-      await store.updatePostTarget(target.id, {
-        firstCommentStatus: "failed",
-        firstCommentError: err instanceof Error ? err.message : "First comment failed",
-      });
-    }
+    await postClaimedFirstComment(target, post.firstComment, accountByPlatform, opts);
   }
 }
+
+/** Posts a first comment this caller has already claimed, recording posted or failed. */
+async function postClaimedFirstComment(
+  target: PostTargetRecord,
+  text: string,
+  accountByPlatform: Map<Platform, PlatformAccountRecord>,
+  opts?: ExecutionOptions,
+): Promise<void> {
+  const store = getStore();
+  try {
+    const account = accountByPlatform.get(target.platform);
+    if (!account) throw new Error(`No ${target.platform} account connected`);
+    const adapter = opts?.adapterOverride?.(target.platform) ?? getPlatformAdapter(target.platform);
+    const fresh = await ensureFreshAccountToken(account, adapter);
+    const result = await adapter.postComment(fresh, target.remotePostId!, text);
+    if (!result.comment) {
+      throw new Error(result.errorMessage ?? "The platform did not accept the comment");
+    }
+    await store.updatePostTarget(target.id, {
+      firstCommentStatus: "posted",
+      firstCommentId: result.comment.id,
+      firstCommentError: null,
+    });
+  } catch (err) {
+    await store.updatePostTarget(target.id, {
+      firstCommentStatus: "failed",
+      firstCommentError: err instanceof Error ? err.message : "First comment failed",
+    });
+  }
+}
+
+/** A comment left in "posting" this long was interrupted (timeout or crash) and may be retried. */
+const FIRST_COMMENT_STALE_MS = 5 * 60_000;
 
 export async function retryFirstComment(
   postId: string,
@@ -553,10 +567,19 @@ export async function retryFirstComment(
   const target = post.targets.find((t) => t.platform === platform);
   if (!target) throw new Error(`Platform ${platform} is not a target on post ${postId}`);
   if (target.status === "removed") throw new Error(`This video was removed on ${platform}`);
-  if (target.firstCommentStatus !== "failed") {
+  const staleBefore = new Date(Date.now() - FIRST_COMMENT_STALE_MS);
+  const stuck = target.firstCommentStatus === "posting" && target.updatedAt < staleBefore;
+  if (target.firstCommentStatus !== "failed" && !stuck) {
     throw new Error(`No failed first comment to retry on ${platform}`);
   }
-  await store.updatePostTarget(target.id, { firstCommentStatus: "pending", firstCommentError: null });
-  await postPendingFirstComments(postId, opts);
+  if (!post.firstComment || !target.remotePostId) {
+    throw new Error(`Nothing to comment on ${platform} yet`);
+  }
+  // Claim atomically: a second retry arriving at the same time loses here instead of posting twice.
+  if (!(await store.claimFirstComment(target.id, { staleBefore }))) {
+    return store.getPostWithTargets(postId);
+  }
+  const accounts = (await store.listPlatformAccounts()).filter(isEffectiveAccountForPlatform);
+  await postClaimedFirstComment(target, post.firstComment, new Map(accounts.map((a) => [a.platform, a])), opts);
   return store.getPostWithTargets(postId);
 }
