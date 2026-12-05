@@ -64,7 +64,7 @@ function PlatformOverlay({
       </div>
 
       {/* Bottom caption & handle overlay */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pt-10 pb-3">
+      <div className="preview-fade pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pt-10 pb-3">
         <div className="flex items-center gap-1.5">
           <span className="h-5 w-5 rounded-full border border-white/20 bg-[#232325]" />
           <span className="truncate text-[12px] font-medium text-[#ededed]">
@@ -153,10 +153,7 @@ export function PlatformPreviewStrip({
                       isSelected ? "bg-[#565b70]" : "bg-[#b9c8d6]"
                     }`}
                   />
-                  <PlatformBadge platform={meta.platform} showLabel={false} />
-                  <span className="text-[13px] font-medium text-[#34384a]">
-                    {meta.label}
-                  </span>
+                  <PlatformBadge platform={meta.platform} label={meta.label} />
                 </div>
                 <span className="font-mono-tabular text-[11px] text-[#8c92a8]">
                   {meta.tier === "optional" ? "inbox" : `${formatted.charCount}/${formatted.maxChars}`}
@@ -170,8 +167,11 @@ export function PlatformPreviewStrip({
                 </div>
               ) : null}
 
-              {/* 9:16 mobile frame (kept dark for crisp video contrast) */}
-              <div className="relative aspect-[9/16] w-full overflow-hidden rounded-[12px] border border-[rgba(138,173,204,0.35)] bg-[#1c1f2b]">
+              {/* 9:16 mobile frame: dark behind a video; light-tinted when empty in light mode (globals.css) */}
+              <div
+                data-empty={videoUrl ? undefined : ""}
+                className="preview-frame relative aspect-[9/16] w-full overflow-hidden rounded-[12px] border border-[rgba(138,173,204,0.35)] bg-[#1c1f2b]"
+              >
                 {videoUrl ? (
                   <video
                     src={videoUrl}

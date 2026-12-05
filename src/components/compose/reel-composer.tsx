@@ -891,11 +891,8 @@ export function ReelComposer() {
                           ) : null}
                         </span>
                         <div>
-                          <div className="flex items-center gap-2 text-[13px] font-medium text-[#34384a]">
-                            <PlatformBadge platform={meta.platform} showLabel={false} solid />
-                            {meta.label}
-                          </div>
-                          <div className="text-[12px] text-[#8c92a8]">
+                          <PlatformBadge platform={meta.platform} label={meta.label} />
+                          <div className="mt-1 text-[12px] text-[#8c92a8]">
                             {summary?.connected
                               ? `${summary.account?.displayName} (${summary.account?.handle})`
                               : "Not connected"}

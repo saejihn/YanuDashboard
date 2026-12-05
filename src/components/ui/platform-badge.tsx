@@ -16,14 +16,18 @@ export function PlatformBadge({
   size = "sm",
   showLabel = true,
   solid = false,
+  label: labelOverride,
 }: {
   platform: Platform;
   size?: "sm" | "md";
   showLabel?: boolean;
   /** With showLabel={false}: a solid brand-colour circle with a white icon. */
   solid?: boolean;
+  /** Text for the pill, e.g. "YouTube Shorts"; defaults to the platform name. */
+  label?: string;
 }) {
-  const { label, color, Icon } = PLATFORM_IDENTITY[platform];
+  const { color, Icon } = PLATFORM_IDENTITY[platform];
+  const label = labelOverride ?? PLATFORM_IDENTITY[platform].label;
   const px = size === "md" ? 16 : 13;
   // TikTok's cyan is too light for white text.
   const fg = platform === "tiktok" ? "#111" : "#fff";
