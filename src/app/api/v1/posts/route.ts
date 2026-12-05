@@ -5,6 +5,7 @@ import { listUnifiedPosts } from "@/lib/services/comments";
 import { syncRemovedVideos } from "@/lib/services/sync";
 import { runOnce } from "@/lib/concurrency";
 import {
+  advanceProcessingPosts,
   createAndStartPublish,
   executePostTargets,
   FIRST_COMMENT_MAX,
@@ -40,6 +41,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
   await processDueScheduledTargets();
+  await advanceProcessingPosts();
   const url = new URL(req.url);
   const includeRemote = url.searchParams.get("include_remote") !== "false";
   // Platform calls (deleted-video checks, discovery) run after the response, not before it.

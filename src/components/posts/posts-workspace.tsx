@@ -210,6 +210,39 @@ export function PostsWorkspace() {
     void loadPosts();
   }, [loadPosts]);
 
+  // Poll the selected studio post while any target (e.g. Instagram Reels container) is still publishing.
+  const pollingPostId =
+    selected?.kind === "studio" && selected.post.status === "publishing"
+      ? selected.post.id
+      : null;
+
+  useEffect(() => {
+    if (!pollingPostId) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/v1/posts/${pollingPostId}`);
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { post?: StudioPostView };
+        if (!data.post || cancelled) return;
+        const fresh = data.post;
+        setPosts((prev) => prev.map((p) => (p.id === fresh.id ? fresh : p)));
+        setSelected((prev) =>
+          prev?.kind === "studio" && prev.post.id === fresh.id
+            ? { kind: "studio", post: fresh }
+            : prev,
+        );
+      } catch {
+        // Retry on next tick
+      }
+    };
+    const timer = setInterval(() => void poll(), 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [pollingPostId]);
+
   const loadComments = useCallback(async (item: SelectedItem | null) => {
     if (!item) {
       setComments([]);
@@ -605,6 +638,10 @@ export function PostsWorkspace() {
                               Retry comment
                             </button>
                           </>
+                        ) : t.status === "failed" || t.status === "removed" ? (
+                          <span className="text-[#8c92a8]">Skipped (video {t.status})</span>
+                        ) : t.firstCommentStatus === "posting" ? (
+                          <span className="text-[#8c92a8]">Posting comment…</span>
                         ) : (
                           <span className="text-[#8c92a8]">Waiting for the video to go live</span>
                         )}
