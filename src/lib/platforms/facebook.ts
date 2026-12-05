@@ -393,17 +393,18 @@ export const facebookAdapter: PlatformAdapter = {
       const vid = encodeURIComponent(id);
       const [counts, plays] = await Promise.all([
         graphFetch<{
-          reactions?: { summary?: { total_count?: number } };
+          likes?: { summary?: { total_count?: number } };
           comments?: { summary?: { total_count?: number } };
         }>(
-          `${GRAPH_BASE}/${vid}?fields=reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)&access_token=${token}`,
+          `${GRAPH_BASE}/${vid}?fields=likes.summary(true).limit(0),comments.summary(true).limit(0)&access_token=${token}`,
         ),
         graphFetch<{ data?: Parameters<typeof sumInsights>[0] }>(
           `${GRAPH_BASE}/${vid}/video_insights?metric=blue_reels_play_count&access_token=${token}`,
         ),
       ]);
       out[id] = {
-        likes: counts.data?.reactions?.summary?.total_count,
+        // Video nodes expose likes, not reactions (reactions is a Post edge).
+        likes: counts.data?.likes?.summary?.total_count,
         comments: counts.data?.comments?.summary?.total_count,
         ...(plays.ok ? pickMetrics(sumInsights(plays.data?.data), { views: "blue_reels_play_count" }) : {}),
       };

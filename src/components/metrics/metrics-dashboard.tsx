@@ -18,7 +18,7 @@ const PLATFORM_COLUMNS: Record<Platform, Array<{ key: keyof MetricValues; label:
   ],
   facebook: [
     { key: "views", label: "Views" },
-    { key: "likes", label: "Reactions" },
+    { key: "likes", label: "Likes" },
     { key: "comments", label: "Comments" },
   ],
   instagram: [

@@ -468,5 +468,15 @@ describe("adapter status, metrics and management", () => {
     const yt = formatPostForPlatform("youtube", { title: "b".repeat(99) + "😀😀", description: "", hashtags: [] });
     expect(LONE_SURROGATE.test(yt.title ?? "")).toBe(false);
   });
+
+  it("Facebook getVideoMetrics reads likes and comments from the video and tolerates missing read_insights", async () => {
+    routeFetch([
+      [/video_insights\?/, () => json({ error: { code: 200, message: "read_insights permission missing" } }, 403)],
+      [/\/v1\?fields=likes\.summary\(true\)/, () =>
+        json({ likes: { data: [], summary: { total_count: 14 } }, comments: { data: [], summary: { total_count: 2 } }, id: "v1" })],
+    ]);
+    const out = await facebookAdapter.getVideoMetrics!(makeAccount("facebook", { pageId: "p1" }), ["v1"]);
+    expect(out.v1).toEqual({ likes: 14, comments: 2 });
+  });
 });
 
