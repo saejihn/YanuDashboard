@@ -83,12 +83,16 @@ export const facebookAdapter: PlatformAdapter = {
     const params = new URLSearchParams({
       client_id: meta.appId,
       redirect_uri: getRedirectUri(),
-      scope: FB_SCOPES.join(","),
       response_type: "code",
       state,
     });
-    // Facebook Login for Business grants permissions from a saved Configuration, not from `scope`.
-    if (meta.configId) params.set("config_id", meta.configId);
+    // Facebook Login for Business requires `config_id` without `scope`.
+    if (meta.configId) {
+      params.set("config_id", meta.configId);
+      params.set("override_default_response_type", "true");
+    } else {
+      params.set("scope", FB_SCOPES.join(","));
+    }
     return `https://www.facebook.com/v23.0/dialog/oauth?${params.toString()}`;
   },
 
