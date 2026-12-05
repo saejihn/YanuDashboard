@@ -283,6 +283,10 @@ export function createDemoAdapter(platform: Platform): PlatformAdapter {
             };
           },
           async updateVideo(): Promise<ManageResult> {
+            // Mirror the real platforms: Instagram captions cannot be edited via the API.
+            if (platform === "instagram") {
+              return { ok: false, unsupported: true, error: "Captions can only be changed in the Instagram app" };
+            }
             return { ok: true };
           },
           async deleteVideo(_account: PlatformAccountRecord, remotePostId: string): Promise<ManageResult> {

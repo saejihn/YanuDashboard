@@ -9,13 +9,13 @@ export interface SyncOptions {
 }
 
 // shortcut: dashboard posts are scanned from the 100 most recent; add a store query if the library grows past that.
-const RECENT_POST_SCAN = 100;
+export const RECENT_POST_SCAN = 100;
 
-function adapterFor(platform: Platform, opts?: SyncOptions): PlatformAdapter {
+export function adapterFor(platform: Platform, opts?: SyncOptions): PlatformAdapter {
   return opts?.adapterOverride?.(platform) ?? getPlatformAdapter(platform);
 }
 
-async function connectedAccounts(): Promise<Map<Platform, PlatformAccountRecord>> {
+export async function connectedAccounts(): Promise<Map<Platform, PlatformAccountRecord>> {
   const accounts = (await getStore().listPlatformAccounts()).filter(
     (a) => isEffectiveAccountForPlatform(a) && a.platform !== "tiktok",
   );

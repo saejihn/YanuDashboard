@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { Platform } from "@/lib/store/types";
 import { PlatformBadge } from "@/components/ui/platform-badge";
+import { VideoManagePanel } from "./video-manage-panel";
 import {
   commentPlatformFilters,
   filterCommentsByPlatform,
@@ -155,7 +156,17 @@ export function PostsWorkspace() {
       setPosts(data.posts);
       setRemotePosts(data.remotePosts);
       setSelected((prev) => {
-        if (prev) return prev;
+        // Swap in the fresh copy so edits, deletes and removals show immediately.
+        if (prev?.kind === "studio") {
+          const fresh = data.posts.find((p) => p.id === prev.post.id);
+          return fresh ? { kind: "studio", post: fresh } : prev;
+        }
+        if (prev?.kind === "remote") {
+          const fresh = data.remotePosts.find(
+            (r) => r.platform === prev.post.platform && r.remotePostId === prev.post.remotePostId,
+          );
+          return fresh ? { kind: "remote", post: fresh } : prev;
+        }
         if (data.posts[0]) return { kind: "studio", post: data.posts[0] };
         if (data.remotePosts[0])
           return { kind: "remote", post: data.remotePosts[0] };
@@ -492,6 +503,34 @@ export function PostsWorkspace() {
                 )}
               </div>
             </div>
+
+            {/* Edit / delete the live copies */}
+            <VideoManagePanel
+              videos={
+                selected.kind === "studio"
+                  ? selected.post.targets
+                      .filter((t) => t.status === "published" && t.remotePostId && t.platform !== "tiktok")
+                      .map((t) => ({
+                        platform: t.platform,
+                        remotePostId: t.remotePostId!,
+                        remoteUrl: t.remoteUrl,
+                        title: selected.post.title,
+                        description: selected.post.description,
+                      }))
+                  : selected.post.status === "removed" || selected.post.platform === "tiktok"
+                    ? []
+                    : [
+                        {
+                          platform: selected.post.platform,
+                          remotePostId: selected.post.remotePostId,
+                          remoteUrl: selected.post.remoteUrl,
+                          title: selected.post.title,
+                          description: selected.post.caption,
+                        },
+                      ]
+              }
+              onChanged={loadPosts}
+            />
 
             {/* First comment status + pin links */}
             {selected.kind === "studio" && selected.post.firstComment ? (

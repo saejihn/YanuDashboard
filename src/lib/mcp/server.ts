@@ -8,6 +8,7 @@ import {
   listUnifiedPosts,
   postCommentForTarget,
 } from "@/lib/services/comments";
+import { deleteVideos, editVideo } from "@/lib/services/manage";
 import {
   createAndStartPublish,
   executePostTargets,
@@ -225,6 +226,36 @@ export async function executeMcpTool(
       }
     }
 
+    case "edit_video": {
+      if (!hasScope(scopes, "posts:write")) {
+        return errText("Missing required scope: posts:write");
+      }
+      const result = await editVideo({
+        platform: args.platform as Platform,
+        remotePostId: String(args.remote_post_id ?? ""),
+        patch: {
+          title: typeof args.title === "string" ? args.title : undefined,
+          description: typeof args.description === "string" ? args.description : undefined,
+          tags: Array.isArray(args.tags) ? (args.tags as string[]) : undefined,
+          privacy: args.privacy as "public" | "unlisted" | "private" | undefined,
+        },
+      });
+      return result.ok ? okJson(result) : errText(result.error);
+    }
+
+    case "delete_video": {
+      if (!hasScope(scopes, "posts:write")) {
+        return errText("Missing required scope: posts:write");
+      }
+      const platforms = Array.isArray(args.platforms) ? (args.platforms as Platform[]) : [];
+      const remoteIds = (args.remote_post_ids ?? {}) as Partial<Record<Platform, string>>;
+      const targets = platforms
+        .filter((p) => typeof remoteIds[p] === "string")
+        .map((p) => ({ platform: p, remotePostId: remoteIds[p]! }));
+      if (targets.length === 0) return errText("Give platforms and a remote_post_ids entry for each");
+      return okJson({ results: await deleteVideos({ targets }) });
+    }
+
     default:
       return errText(`Unknown tool: ${name}`);
   }
@@ -334,6 +365,30 @@ export function createYanuMcpServer(scopes: ApiScope[]): McpServer {
       parent_comment_id: z.string().optional(),
     },
     async (args) => executeMcpTool(scopes, "post_comment", args),
+  );
+
+  server.tool(
+    "edit_video",
+    "Edit a published video. YouTube: title, description, tags, privacy. Facebook: description only. Instagram captions cannot be edited via the API.",
+    {
+      platform: z.enum(["youtube", "facebook", "instagram"]),
+      remote_post_id: z.string(),
+      title: z.string().min(1).max(100).optional(),
+      description: z.string().max(5000).optional(),
+      tags: z.array(z.string()).optional(),
+      privacy: z.enum(["public", "unlisted", "private"]).optional(),
+    },
+    async (args) => executeMcpTool(scopes, "edit_video", args),
+  );
+
+  server.tool(
+    "delete_video",
+    "Delete a video from the chosen platforms. This cannot be undone. remote_post_ids maps each platform to its video id.",
+    {
+      platforms: z.array(z.enum(["youtube", "facebook", "instagram"])).min(1),
+      remote_post_ids: z.record(z.enum(["youtube", "facebook", "instagram"]), z.string()),
+    },
+    async (args) => executeMcpTool(scopes, "delete_video", args),
   );
 
   return server;
