@@ -30,6 +30,10 @@ export const tiktokAdapter: PlatformAdapter = {
       "Optional in v1: sends Reels to your TikTok Inbox as drafts (unaudited app mode)",
     commentNote:
       "TikTok's public v2 API does not support third-party comment posting. Open the video in TikTok to reply.",
+
+    canEditTitle: false,
+    canEditDescription: false,
+    canDelete: false,
   },
 
   isConfigured(): boolean {

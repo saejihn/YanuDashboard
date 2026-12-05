@@ -1,9 +1,12 @@
 import { decryptToken } from "@/lib/crypto";
 import { getEnv } from "@/lib/env";
 import { describeApiError } from "./http";
-import type { MediaAssetRecord, PlatformAccountRecord } from "@/lib/store/types";
+import { last28Windows } from "@/lib/time";
+import type { MediaAssetRecord, MetricValues, PlatformAccountRecord } from "@/lib/store/types";
 import type { FormattedPlatformPost } from "./formatter";
 import type {
+  AccountMetrics,
+  ManageResult,
   OAuthExchangeResult,
   PlatformAdapter,
   PlatformComment,
@@ -16,7 +19,44 @@ import type {
 const YOUTUBE_SCOPES = [
   "https://www.googleapis.com/auth/youtube.upload",
   "https://www.googleapis.com/auth/youtube.force-ssl",
+  "https://www.googleapis.com/auth/yt-analytics.readonly", // channel 28-day totals
 ];
+
+const YT_API = "https://www.googleapis.com/youtube/v3";
+
+async function ytFetch(account: PlatformAccountRecord, url: string, init?: RequestInit) {
+  const accessToken = decryptToken(account.accessTokenEnc);
+  return fetch(url, {
+    ...init,
+    headers: { ...(init?.headers ?? {}), authorization: `Bearer ${accessToken}` },
+  });
+}
+
+function num(v: string | number | undefined): number | undefined {
+  if (v === undefined || v === null || v === "") return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+async function analyticsWindow(
+  account: PlatformAccountRecord,
+  start: string,
+  end: string,
+): Promise<MetricValues | undefined> {
+  try {
+    const res = await ytFetch(
+      account,
+      `https://youtubeanalytics.googleapis.com/v2/reports?ids=channel==MINE&startDate=${start}&endDate=${end}&metrics=views,likes,comments`,
+    );
+    if (!res.ok) return undefined; // scope not granted yet, or API not enabled
+    const json = (await res.json()) as { rows?: number[][] };
+    const row = json.rows?.[0];
+    if (!row) return { views: 0, likes: 0, comments: 0 };
+    return { views: row[0], likes: row[1], comments: row[2] };
+  } catch {
+    return undefined;
+  }
+}
 
 function getRedirectUri(): string {
   return `${getEnv().appUrl}/api/oauth/youtube/callback`;
@@ -31,6 +71,9 @@ export const youtubeAdapter: PlatformAdapter = {
     supportsDirectPublish: true,
     supportsCommenting: true,
     publishModeNote: "Direct Shorts upload via YouTube Data API v3",
+    canEditTitle: true,
+    canEditDescription: true,
+    canDelete: true,
   },
 
   isConfigured(): boolean {
@@ -247,7 +290,7 @@ export const youtubeAdapter: PlatformAdapter = {
   ): Promise<RemotePost[]> {
     const accessToken = decryptToken(account.accessTokenEnc);
     const res = await fetch(
-      `https://www.googleapis.com/youtube/v3/search?part=snippet&forMine=true&type=video&order=date&maxResults=${limit}`,
+      `https://www.googleapis.com/youtube/v3/search?part=snippet&forMine=true&type=video&order=date&maxResults=${Math.min(limit, 50)}`,
       { headers: { authorization: `Bearer ${accessToken}` } },
     );
     if (!res.ok) return [];
@@ -384,5 +427,104 @@ export const youtubeAdapter: PlatformAdapter = {
           new Date().toISOString(),
       },
     };
+  },
+  async getVideoStatus(account, remotePostId) {
+    try {
+      const res = await ytFetch(account, `${YT_API}/videos?part=id&id=${encodeURIComponent(remotePostId)}`);
+      if (!res.ok) return "unknown";
+      const json = (await res.json()) as { items?: unknown[] };
+      return (json.items ?? []).length > 0 ? "live" : "missing";
+    } catch {
+      return "unknown";
+    }
+  },
+
+  async getVideoMetrics(account, remotePostIds) {
+    const out: Record<string, MetricValues> = {};
+    for (let i = 0; i < remotePostIds.length; i += 50) {
+      const batch = remotePostIds.slice(i, i + 50);
+      try {
+        const res = await ytFetch(
+          account,
+          `${YT_API}/videos?part=statistics&id=${batch.map(encodeURIComponent).join(",")}`,
+        );
+        if (!res.ok) continue;
+        const json = (await res.json()) as {
+          items?: Array<{ id: string; statistics?: Record<string, string> }>;
+        };
+        for (const item of json.items ?? []) {
+          out[item.id] = {
+            views: num(item.statistics?.viewCount),
+            likes: num(item.statistics?.likeCount),
+            comments: num(item.statistics?.commentCount),
+          };
+        }
+      } catch {
+        // leave this batch's videos without numbers
+      }
+    }
+    return out;
+  },
+
+  async getAccountMetrics(account): Promise<AccountMetrics> {
+    const lifetime: MetricValues = {};
+    try {
+      const res = await ytFetch(account, `${YT_API}/channels?part=statistics&mine=true`);
+      if (res.ok) {
+        const json = (await res.json()) as { items?: Array<{ statistics?: Record<string, string> }> };
+        lifetime.views = num(json.items?.[0]?.statistics?.viewCount);
+      }
+    } catch {
+      // lifetime stays empty
+    }
+    const { last, prev } = last28Windows();
+    const [last28, prev28] = await Promise.all([
+      analyticsWindow(account, last.start, last.end),
+      analyticsWindow(account, prev.start, prev.end),
+    ]);
+    return { lifetime, last28, prev28 };
+  },
+
+  async updateVideo(account, remotePostId, patch): Promise<ManageResult> {
+    const current = await ytFetch(
+      account,
+      `${YT_API}/videos?part=snippet,status&id=${encodeURIComponent(remotePostId)}`,
+    );
+    if (!current.ok) return { ok: false, error: await describeApiError("YouTube video lookup failed", current) };
+    const json = (await current.json()) as {
+      items?: Array<{
+        snippet?: { title?: string; description?: string; tags?: string[]; categoryId?: string };
+        status?: Record<string, unknown>;
+      }>;
+    };
+    const item = json.items?.[0];
+    if (!item?.snippet) return { ok: false, error: "Video not found on YouTube" };
+    // videos.update replaces the whole snippet, so resend the fields we keep.
+    const snippet = {
+      title: patch.title ?? item.snippet.title,
+      description: patch.description ?? item.snippet.description ?? "",
+      tags: patch.tags ?? item.snippet.tags ?? [],
+      categoryId: item.snippet.categoryId ?? "22",
+    };
+    const parts = patch.privacy ? "snippet,status" : "snippet";
+    const res = await ytFetch(account, `${YT_API}/videos?part=${parts}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        id: remotePostId,
+        snippet,
+        ...(patch.privacy ? { status: { ...item.status, privacyStatus: patch.privacy } } : {}),
+      }),
+    });
+    if (!res.ok) return { ok: false, error: await describeApiError("YouTube update failed", res) };
+    return { ok: true };
+  },
+
+  async deleteVideo(account, remotePostId): Promise<ManageResult> {
+    const res = await ytFetch(account, `${YT_API}/videos?id=${encodeURIComponent(remotePostId)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) return { ok: false, error: await describeApiError("YouTube delete failed", res) };
+    return { ok: true };
   },
 };

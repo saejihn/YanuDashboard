@@ -1,5 +1,6 @@
 import type {
   MediaAssetRecord,
+  MetricValues,
   Platform,
   PlatformAccountRecord,
   TargetStatus,
@@ -14,6 +15,26 @@ export interface PlatformCapabilities {
   supportsCommenting: boolean;
   publishModeNote: string;
   commentNote?: string;
+  canEditTitle: boolean;
+  canEditDescription: boolean;
+  canDelete: boolean;
+}
+
+export type VideoStatus = "live" | "missing" | "unknown";
+
+export type ManageResult = { ok: true } | { ok: false; unsupported?: boolean; error: string };
+
+export interface VideoEditPatch {
+  title?: string;
+  description?: string;
+  tags?: string[];
+  privacy?: "public" | "unlisted" | "private";
+}
+
+export interface AccountMetrics {
+  lifetime: MetricValues;
+  last28?: MetricValues;
+  prev28?: MetricValues;
 }
 
 export interface BoundAccountOption {
@@ -117,4 +138,18 @@ export interface PlatformAdapter {
     text: string,
     parentCommentId?: string,
   ): Promise<PostCommentResult>;
+  /** "missing" only on an explicit not-found from the platform; anything else is "unknown". */
+  getVideoStatus?(account: PlatformAccountRecord, remotePostId: string): Promise<VideoStatus>;
+  /** Fields the platform did not return (or we lack permission for) stay undefined. */
+  getVideoMetrics?(
+    account: PlatformAccountRecord,
+    remotePostIds: string[],
+  ): Promise<Record<string, MetricValues>>;
+  getAccountMetrics?(account: PlatformAccountRecord): Promise<AccountMetrics>;
+  updateVideo?(
+    account: PlatformAccountRecord,
+    remotePostId: string,
+    patch: VideoEditPatch,
+  ): Promise<ManageResult>;
+  deleteVideo?(account: PlatformAccountRecord, remotePostId: string): Promise<ManageResult>;
 }
