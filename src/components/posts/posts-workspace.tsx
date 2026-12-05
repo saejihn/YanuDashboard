@@ -394,7 +394,7 @@ export function PostsWorkspace() {
                                     : "bg-[#565b70]"
                           }`}
                         />
-                        <PlatformBadge platform={t.platform} />
+                        <PlatformBadge platform={t.platform} showLabel={false} solid />
                         {t.status === "removed" ? (
                           <span className="text-[#b83c44]">removed</span>
                         ) : null}
@@ -437,7 +437,7 @@ export function PostsWorkspace() {
                             {rp.title}
                           </span>
                           <span className="shrink-0 font-mono-tabular text-[11px] text-[#8c92a8]">
-                            <PlatformBadge platform={rp.platform} />
+                            <PlatformBadge platform={rp.platform} showLabel={false} solid />
                           </span>
                         </div>
                         <div className="mt-1 flex items-center gap-2 font-mono-tabular text-[11px] text-[#8c92a8]">
