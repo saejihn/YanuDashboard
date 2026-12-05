@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchPlatforms } from "@/lib/ui/platforms-client";
 import { useEffect, useState } from "react";
 import { ExternalLink, Pencil, Trash2 } from "lucide-react";
 import type { Platform } from "@/lib/store/types";
@@ -39,9 +40,8 @@ export function VideoManagePanel({
   const [results, setResults] = useState<Result[]>([]);
 
   useEffect(() => {
-    void fetch("/api/v1/platforms")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { platforms?: Array<{ platform: Platform; capabilities: Caps }> } | null) => {
+    void fetchPlatforms<{ platform: Platform; capabilities: Caps }>()
+      .then((data) => {
         if (!data?.platforms) return;
         setCaps(Object.fromEntries(data.platforms.map((p) => [p.platform, p.capabilities])));
       });

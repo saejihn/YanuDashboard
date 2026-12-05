@@ -11,6 +11,7 @@ import { getStore } from "@/lib/store";
 import type { Platform, PostWithDetails } from "@/lib/store/types";
 import { ensureFreshAccountToken } from "./publish";
 import { discoverExternalVideos } from "./sync";
+import { runOnce } from "@/lib/concurrency";
 
 export type TrackedRemotePost = RemotePost & {
   status: "live" | "removed";
@@ -21,19 +22,36 @@ export type TrackedRemotePost = RemotePost & {
 let lastDiscoveryAt = 0;
 const DISCOVERY_INTERVAL_MS = 15 * 60_000;
 
-export async function listUnifiedPosts(includeRemote = true): Promise<{
+/**
+ * `defer` runs slow platform work after the response (a route passes Next's `after`).
+ * Without it, or before anything is tracked at all, discovery runs inline.
+ */
+export async function listUnifiedPosts(
+  includeRemote = true,
+  defer?: (job: () => Promise<unknown>) => void,
+): Promise<{
   posts: PostWithDetails[];
   remotePosts: TrackedRemotePost[];
 }> {
   const store = getStore();
-  const posts = await store.listPostsWithTargets(30);
+  const [posts, trackedNow] = await Promise.all([
+    store.listPostsWithTargets(30),
+    includeRemote ? store.listTrackedVideos({ includeRemoved: true }) : Promise.resolve([]),
+  ]);
   if (!includeRemote) {
     return { posts, remotePosts: [] };
   }
 
+  let tracked = trackedNow;
   if (Date.now() - lastDiscoveryAt > DISCOVERY_INTERVAL_MS) {
     lastDiscoveryAt = Date.now();
-    await discoverExternalVideos();
+    const discover = () => runOnce("discover", () => discoverExternalVideos());
+    if (defer && tracked.length > 0) {
+      defer(discover);
+    } else {
+      await discover();
+      tracked = await store.listTrackedVideos({ includeRemoved: true });
+    }
   }
 
   const knownRemoteIds = new Set(
@@ -43,7 +61,6 @@ export async function listUnifiedPosts(includeRemote = true): Promise<{
         .map((t) => `${t.platform}:${t.remotePostId}`),
     ),
   );
-  const tracked = await store.listTrackedVideos({ includeRemoved: true });
   const remotePosts = tracked
     .filter((v) => !knownRemoteIds.has(`${v.platform}:${v.remotePostId}`))
     .map((v) => ({

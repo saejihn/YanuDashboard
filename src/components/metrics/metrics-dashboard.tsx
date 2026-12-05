@@ -3,7 +3,7 @@
 import { Spinner } from "@/components/ui/spinner";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { ArrowDown, Loader2, RefreshCw } from "lucide-react";
 import type { MetricsDashboard } from "@/lib/services/metrics";
 import type { MetricValues, Platform } from "@/lib/store/types";
@@ -12,6 +12,8 @@ import { Pagination } from "@/components/ui/pagination";
 import { paginate } from "@/lib/ui/pagination";
 
 const PAGE_SIZE = 6;
+/** Roughly how long a background platform refresh takes. */
+const BACKGROUND_REFETCH_MS = 15_000;
 
 const PLATFORMS: Platform[] = ["youtube", "facebook", "instagram"];
 
@@ -79,14 +81,20 @@ export function MetricsDashboardView() {
     setPageNum(1);
   };
 
-  const load = useCallback(async (force = false) => {
-    setLoading(true);
+  const refetchTimer = useRef<number | null>(null);
+  const load = useCallback(async (force = false, quiet = false) => {
+    if (!quiet) setLoading(true);
     setError(null);
     try {
       const res = await fetch(`/api/v1/metrics${force ? "?force=1" : ""}`);
-      const json = (await res.json()) as MetricsDashboard & { error?: string };
+      const json = (await res.json()) as MetricsDashboard & { error?: string; refreshing?: boolean };
       if (!res.ok) throw new Error(json.error ?? "Could not load metrics");
       setData(json);
+      // The server is refreshing in the background: pick up the new numbers once it is done.
+      if (json.refreshing && !quiet) {
+        if (refetchTimer.current) window.clearTimeout(refetchTimer.current);
+        refetchTimer.current = window.setTimeout(() => void load(false, true), BACKGROUND_REFETCH_MS);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load metrics");
     } finally {
@@ -96,6 +104,9 @@ export function MetricsDashboardView() {
 
   useEffect(() => {
     void load();
+    return () => {
+      if (refetchTimer.current) window.clearTimeout(refetchTimer.current);
+    };
   }, [load]);
 
   const platformsShown = useMemo(() => {

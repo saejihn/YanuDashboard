@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchPlatforms } from "@/lib/ui/platforms-client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarClock,
@@ -147,9 +148,8 @@ export function ReelComposer() {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/v1/platforms")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { platforms?: PlatformSummary[] } | null) => {
+    fetchPlatforms<PlatformSummary>()
+      .then((data) => {
         if (!active || !data?.platforms) return;
         setPlatformSummaries(data.platforms);
         setSelectedPlatforms(
@@ -484,11 +484,8 @@ export function ReelComposer() {
       body: JSON.stringify({ platform, accountId, action: "select" }),
     });
     if (!res.ok) return;
-    const refresh = await fetch("/api/v1/platforms");
-    if (refresh.ok) {
-      const data = (await refresh.json()) as { platforms?: PlatformSummary[] };
-      if (data.platforms) setPlatformSummaries(data.platforms);
-    }
+    const data = await fetchPlatforms<PlatformSummary>({ fresh: true });
+    if (data?.platforms) setPlatformSummaries(data.platforms);
   }
 
   async function handleRetry(platform: Platform) {

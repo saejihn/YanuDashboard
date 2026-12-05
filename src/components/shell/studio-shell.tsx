@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchPlatforms } from "@/lib/ui/platforms-client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -109,9 +110,8 @@ export function StudioShell({
 
   useEffect(() => {
     let active = true;
-    fetch("/api/v1/platforms")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { platforms?: PlatformSummary[] } | null) => {
+    fetchPlatforms<PlatformSummary>()
+      .then((data) => {
         if (!active || !data?.platforms) return;
         setPlatforms(data.platforms);
         setDemoMode(data.platforms.some((p) => p.demoMode));

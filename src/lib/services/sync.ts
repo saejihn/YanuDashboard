@@ -2,7 +2,11 @@ import { getPlatformAdapter, isEffectiveAccountForPlatform } from "@/lib/platfor
 import type { PlatformAdapter } from "@/lib/platforms/types";
 import { getStore } from "@/lib/store";
 import type { Platform, PlatformAccountRecord, PostWithDetails } from "@/lib/store/types";
+import { mapLimit } from "@/lib/concurrency";
 import { ensureFreshAccountToken } from "./publish";
+
+/** Platform existence checks in flight at once. */
+const STATUS_CHECK_CONCURRENCY = 6;
 
 export interface SyncOptions {
   adapterOverride?: (platform: Platform) => PlatformAdapter | undefined;
@@ -67,7 +71,7 @@ export async function discoverExternalVideos(opts?: SyncOptions): Promise<number
   const store = getStore();
   const known = dashboardRemoteIds(await store.listPostsWithTargets(RECENT_POST_SCAN));
   let stored = 0;
-  for (const account of (await connectedAccounts()).values()) {
+  await Promise.all([...(await connectedAccounts()).values()].map(async (account) => {
     try {
       const adapter = adapterFor(account.platform, opts);
       const fresh = await ensureFreshAccountToken(account, adapter);
@@ -89,7 +93,7 @@ export async function discoverExternalVideos(opts?: SyncOptions): Promise<number
     } catch {
       // one platform failing must not block the others
     }
-  }
+  }));
   return stored;
 }
 
@@ -120,15 +124,28 @@ export async function syncRemovedVideos(
     .slice(0, opts.maxChecks ?? 40);
 
   const accounts = await connectedAccounts();
+  // Refresh each platform's token once, not once per parallel check.
+  const fresh = new Map<Platform, PlatformAccountRecord | null>();
+  await Promise.all(
+    [...new Set(candidates.map((c) => c.platform))].map(async (platform) => {
+      const account = accounts.get(platform);
+      if (!account) return fresh.set(platform, null);
+      try {
+        fresh.set(platform, await ensureFreshAccountToken(account, adapterFor(platform, opts)));
+      } catch {
+        fresh.set(platform, null);
+      }
+    }),
+  );
   const removed: Array<{ platform: Platform; remotePostId: string }> = [];
   let checked = 0;
-  for (const c of candidates) {
-    const account = accounts.get(c.platform);
+  await mapLimit(candidates, STATUS_CHECK_CONCURRENCY, async (c) => {
+    const account = fresh.get(c.platform);
     const adapter = adapterFor(c.platform, opts);
-    if (!account || !adapter.getVideoStatus) continue;
+    if (!account || !adapter.getVideoStatus) return;
     let status: "live" | "missing" | "unknown" = "unknown";
     try {
-      status = await adapter.getVideoStatus(await ensureFreshAccountToken(account, adapter), c.remotePostId);
+      status = await adapter.getVideoStatus(account, c.remotePostId);
     } catch {
       status = "unknown";
     }
@@ -141,6 +158,6 @@ export async function syncRemovedVideos(
     } else {
       await store.updateTrackedVideo(c.platform, c.remotePostId, { checkedAt: now });
     }
-  }
+  });
   return { checked, removed };
 }

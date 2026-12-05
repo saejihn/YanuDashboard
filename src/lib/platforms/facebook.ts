@@ -12,6 +12,10 @@ import {
 import { last28Windows } from "@/lib/time";
 import type { MediaAssetRecord, MetricValues, PlatformAccountRecord } from "@/lib/store/types";
 import { truncateText, type FormattedPlatformPost } from "./formatter";
+import { mapLimit } from "@/lib/concurrency";
+
+/** Per-video metric calls in flight at once; keeps well inside Meta's rate limits. */
+const META_METRICS_CONCURRENCY = 6;
 import type {
   AccountMetrics,
   BoundAccountOption,
@@ -389,7 +393,7 @@ export const facebookAdapter: PlatformAdapter = {
   async getVideoMetrics(account, remotePostIds) {
     const { token } = pageAuth(account);
     const out: Record<string, MetricValues> = {};
-    for (const id of remotePostIds) {
+    await mapLimit(remotePostIds, META_METRICS_CONCURRENCY, async (id) => {
       const vid = encodeURIComponent(id);
       const [counts, plays] = await Promise.all([
         graphFetch<{
@@ -408,7 +412,7 @@ export const facebookAdapter: PlatformAdapter = {
         comments: counts.data?.comments?.summary?.total_count,
         ...(plays.ok ? pickMetrics(sumInsights(plays.data?.data), { views: "blue_reels_play_count" }) : {}),
       };
-    }
+    });
     return out;
   },
 

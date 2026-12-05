@@ -3,6 +3,7 @@ import { z } from "zod";
 import { authorizeRequest } from "@/lib/api-guard";
 import { listUnifiedPosts } from "@/lib/services/comments";
 import { syncRemovedVideos } from "@/lib/services/sync";
+import { runOnce } from "@/lib/concurrency";
 import {
   createAndStartPublish,
   executePostTargets,
@@ -39,10 +40,11 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
   await processDueScheduledTargets();
-  await syncRemovedVideos({ maxChecks: 20 });
   const url = new URL(req.url);
   const includeRemote = url.searchParams.get("include_remote") !== "false";
-  const data = await listUnifiedPosts(includeRemote);
+  // Platform calls (deleted-video checks, discovery) run after the response, not before it.
+  const data = await listUnifiedPosts(includeRemote, (job) => after(() => job().then(() => undefined)));
+  after(() => runOnce("sync-removed", () => syncRemovedVideos({ maxChecks: 20 })).then(() => undefined));
   return NextResponse.json(data);
 }
 

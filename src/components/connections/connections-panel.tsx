@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchPlatforms } from "@/lib/ui/platforms-client";
 import { Spinner } from "@/components/ui/spinner";
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Ban, CheckCircle2, Link2, Unlink } from "lucide-react";
@@ -39,12 +40,11 @@ export function ConnectionsPanel() {
     }
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (fresh = false) => {
     setLoading(true);
     try {
-      const res = await fetch("/api/v1/platforms");
-      if (!res.ok) return;
-      const data = (await res.json()) as { platforms: PlatformSummary[] };
+      const data = await fetchPlatforms<PlatformSummary>({ fresh });
+      if (!data?.platforms) return;
       setPlatforms(data.platforms);
     } finally {
       setLoading(false);
@@ -61,7 +61,7 @@ export function ConnectionsPanel() {
       await fetch(`/api/v1/platforms?platform=${platform}`, {
         method: "DELETE",
       });
-      await load();
+      await load(true);
     } finally {
       setBusy(null);
     }
@@ -85,7 +85,7 @@ export function ConnectionsPanel() {
         setSwitchError(data.error || "Could not update bound account");
         return;
       }
-      await load();
+      await load(true);
     } finally {
       setSwitchingKey(null);
     }

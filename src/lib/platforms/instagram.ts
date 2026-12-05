@@ -12,6 +12,10 @@ import {
 import { last28Windows } from "@/lib/time";
 import type { MediaAssetRecord, MetricValues, PlatformAccountRecord } from "@/lib/store/types";
 import { truncateText, type FormattedPlatformPost } from "./formatter";
+import { mapLimit } from "@/lib/concurrency";
+
+/** Per-video metric calls in flight at once; keeps well inside Meta's rate limits. */
+const META_METRICS_CONCURRENCY = 6;
 import type {
   AccountMetrics,
   BoundAccountOption,
@@ -453,7 +457,7 @@ export const instagramAdapter: PlatformAdapter = {
   async getVideoMetrics(account, remotePostIds) {
     const { token } = igAuth(account);
     const out: Record<string, MetricValues> = {};
-    for (const id of remotePostIds) {
+    await mapLimit(remotePostIds, META_METRICS_CONCURRENCY, async (id) => {
       const mid = encodeURIComponent(id);
       const [fields, insights] = await Promise.all([
         graphFetch<{ like_count?: number; comments_count?: number }>(
@@ -470,7 +474,7 @@ export const instagramAdapter: PlatformAdapter = {
           ? pickMetrics(sumInsights(insights.data?.data), { views: "views", reach: "reach", shares: "shares", saves: "saved" })
           : {}),
       };
-    }
+    });
     return out;
   },
 

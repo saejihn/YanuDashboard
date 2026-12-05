@@ -20,6 +20,8 @@ const TILE_KEYS: TileKey[] = ["views", "likes", "comments"];
 
 export interface MetricsDashboard {
   generatedAt: string;
+  /** When the newest stored numbers were fetched from the platforms; null before the first refresh. */
+  updatedAt: string | null;
   tiles: Array<{
     key: TileKey | "videosLive";
     lifetime: number | null;
@@ -96,7 +98,8 @@ export async function refreshMetrics(
   const snapshots: MetricSnapshotRow[] = [];
   let refreshed = 0;
 
-  for (const [platform, account] of await connectedAccounts()) {
+  // Platforms are independent: fetch them in parallel, then write once.
+  await Promise.all([...(await connectedAccounts())].map(async ([platform, account]) => {
     try {
       const adapter = adapterFor(platform, opts);
       const fresh = await ensureFreshAccountToken(account, adapter);
@@ -118,7 +121,7 @@ export async function refreshMetrics(
     } catch {
       // one platform failing must not stop the others
     }
-  }
+  }));
 
   await store.upsertLatestMetrics(latest);
   await store.upsertMetricSnapshots(snapshots);
@@ -135,10 +138,13 @@ function snapshotNear(rows: MetricSnapshotRow[], day: string): MetricSnapshotRow
 export async function getMetricsDashboard(now: Date = new Date()): Promise<MetricsDashboard> {
   const store = getStore();
   const today = manilaDay(now);
-  const accounts = await connectedAccounts();
-  const latestRows = await store.listLatestMetrics();
+  const [accounts, latestRows, allSnaps] = await Promise.all([
+    connectedAccounts(),
+    store.listLatestMetrics(),
+    store.listMetricSnapshots(addDays(today, -60)),
+  ]);
   const latestBy = new Map(latestRows.map((r) => [`${r.platform}|${r.subject}`, valuesOf(r)]));
-  const accountSnaps = (await store.listMetricSnapshots(addDays(today, -60))).filter((r) => r.subject === ACCOUNT);
+  const accountSnaps = allSnaps.filter((r) => r.subject === ACCOUNT);
 
   // Tiles: whole-account numbers per connected platform.
   const tiles: MetricsDashboard["tiles"] = TILE_KEYS.map((key) => {
@@ -237,8 +243,10 @@ export async function getMetricsDashboard(now: Date = new Date()): Promise<Metri
     .filter((s) => s.views > 0)
     .sort((a, b) => b.views - a.views);
 
+  const newest = Math.max(0, ...latestRows.map((r) => r.fetchedAt.getTime()));
   return {
     generatedAt: now.toISOString(),
+    updatedAt: newest > 0 ? new Date(newest).toISOString() : null,
     tiles,
     shareOfViews,
     rows,
