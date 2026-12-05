@@ -12,6 +12,8 @@ import {
 import type { Platform } from "@/lib/store/types";
 import { PlatformBadge } from "@/components/ui/platform-badge";
 import { VideoManagePanel } from "./video-manage-panel";
+import { Pagination } from "@/components/ui/pagination";
+import { paginate } from "@/lib/ui/pagination";
 import { VideoMetricsStrip } from "./video-metrics-strip";
 import {
   commentPlatformFilters,
@@ -89,7 +91,7 @@ export function PostsWorkspace() {
   const [posts, setPosts] = useState<StudioPostView[]>([]);
   const [remotePosts, setRemotePosts] = useState<RemotePostView[]>([]);
   const [includeRemote, setIncludeRemote] = useState(true);
-  const [remoteVisible, setRemoteVisible] = useState(10);
+  const [remotePage, setRemotePage] = useState(1);
   const [clearing, setClearing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<SelectedItem | null>(null);
@@ -397,7 +399,7 @@ export function PostsWorkspace() {
                   Fetched from connected channels
                 </div>
                 <div className="space-y-2">
-                  {remotePosts.slice(0, remoteVisible).map((rp) => {
+                  {paginate(remotePosts, remotePage, 10).pageItems.map((rp) => {
                     const isSelected =
                       selected?.kind === "remote" &&
                       selected.post.remotePostId === rp.remotePostId &&
@@ -431,15 +433,11 @@ export function PostsWorkspace() {
                     );
                   })}
                 </div>
-                {remotePosts.length > remoteVisible ? (
-                  <button
-                    type="button"
-                    onClick={() => setRemoteVisible((n) => n + 10)}
-                    className="mt-2 w-full rounded-[10px] py-2 text-[12px] text-[#646a82] hover:bg-white/70"
-                  >
-                    Show more ({remotePosts.length - remoteVisible} left)
-                  </button>
-                ) : null}
+                <Pagination
+                  page={paginate(remotePosts, remotePage, 10)}
+                  onPage={setRemotePage}
+                  label="videos"
+                />
               </div>
             ) : null}
           </div>

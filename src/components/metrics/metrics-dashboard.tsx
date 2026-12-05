@@ -7,6 +7,10 @@ import { ArrowDown, Loader2, RefreshCw } from "lucide-react";
 import type { MetricsDashboard } from "@/lib/services/metrics";
 import type { MetricValues, Platform } from "@/lib/store/types";
 import { PLATFORM_IDENTITY, PlatformBadge } from "@/components/ui/platform-badge";
+import { Pagination } from "@/components/ui/pagination";
+import { paginate } from "@/lib/ui/pagination";
+
+const PAGE_SIZE = 20;
 
 const PLATFORMS: Platform[] = ["youtube", "facebook", "instagram"];
 
@@ -66,7 +70,13 @@ export function MetricsDashboardView() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<Tab>("all");
-  const [sortBy, setSortBy] = useState<string>("total");
+  const [sortBy, setSortByState] = useState<string>("total");
+  const [pageNum, setPageNum] = useState(1);
+  // A new sort or tab starts from the first page.
+  const setSortBy = (key: string) => {
+    setSortByState(key);
+    setPageNum(1);
+  };
 
   const load = useCallback(async (force = false) => {
     setLoading(true);
@@ -137,6 +147,7 @@ export function MetricsDashboardView() {
   if (!data) return null;
 
   const totalShare = data.shareOfViews.reduce((a, s) => a + s.views, 0);
+  const paged = paginate(rows, pageNum, PAGE_SIZE);
 
   return (
     <div className="space-y-5">
@@ -275,7 +286,7 @@ export function MetricsDashboardView() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {paged.pageItems.map((row) => (
                 <tr
                   key={row.key}
                   tabIndex={0}
@@ -312,6 +323,7 @@ export function MetricsDashboardView() {
           </table>
         )}
       </div>
+      <Pagination page={paged} onPage={setPageNum} label="videos" />
       <p className="text-[11px] text-[#8c92a8]">
         Tiles are channel-wide. Table shows your 50 most recent videos per platform.
       </p>
