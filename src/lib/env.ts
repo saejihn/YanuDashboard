@@ -21,6 +21,7 @@ export interface AppEnv {
   meta: {
     appId: string;
     appSecret: string;
+    configId: string;
   };
   tiktok: {
     clientKey: string;
@@ -64,6 +65,7 @@ export function getEnv(): AppEnv {
     meta: {
       appId: process.env.META_APP_ID?.trim() ?? "",
       appSecret: process.env.META_APP_SECRET?.trim() ?? "",
+      configId: process.env.META_CONFIG_ID?.trim() ?? "",
     },
     tiktok: {
       clientKey: process.env.TIKTOK_CLIENT_KEY?.trim() ?? "",

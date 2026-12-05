@@ -53,6 +53,8 @@ export const instagramAdapter: PlatformAdapter = {
       response_type: "code",
       state,
     });
+    // Facebook Login for Business grants permissions from a saved Configuration, not from `scope`.
+    if (meta.configId) params.set("config_id", meta.configId);
     return `https://www.facebook.com/v23.0/dialog/oauth?${params.toString()}`;
   },
 
