@@ -22,10 +22,23 @@ export function PlatformBadge({
 }) {
   const { label, color, Icon } = PLATFORM_IDENTITY[platform];
   const px = size === "md" ? 16 : 13;
+  if (showLabel) {
+    // Solid brand pill: one flat colour, no border. TikTok's cyan is too light for white text.
+    const fg = platform === "tiktok" ? "#111" : "#fff";
+    return (
+      <span
+        className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium leading-4"
+        style={{ backgroundColor: color, color: fg }}
+      >
+        <Icon style={{ width: px - 2, height: px - 2 }} strokeWidth={2} aria-hidden />
+        {label}
+      </span>
+    );
+  }
   return (
     <span className="inline-flex items-center gap-1" title={label}>
       <Icon style={{ color, width: px, height: px }} strokeWidth={1.75} aria-hidden />
-      {showLabel ? <span>{label}</span> : <span className="sr-only">{label}</span>}
+      <span className="sr-only">{label}</span>
     </span>
   );
 }
