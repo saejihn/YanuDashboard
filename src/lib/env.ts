@@ -50,11 +50,11 @@ export function getEnv(): AppEnv {
     demoMode,
     databaseUrl,
     s3: {
-      endpoint: process.env.S3_ENDPOINT?.trim() ?? "",
-      region: process.env.S3_REGION?.trim() || "auto",
+      endpoint: (process.env.S3_ENDPOINT || process.env.AWS_ENDPOINT_URL_S3)?.trim() ?? "",
+      region: (process.env.S3_REGION || process.env.AWS_REGION)?.trim() || "auto",
       bucket: process.env.S3_BUCKET?.trim() ?? "",
-      accessKeyId: process.env.S3_ACCESS_KEY_ID?.trim() ?? "",
-      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY?.trim() ?? "",
+      accessKeyId: (process.env.S3_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID)?.trim() ?? "",
+      secretAccessKey: (process.env.S3_SECRET_ACCESS_KEY || process.env.AWS_SECRET_ACCESS_KEY)?.trim() ?? "",
       publicBaseUrl: (process.env.S3_PUBLIC_BASE_URL?.trim() ?? "").replace(/\/+$/, ""),
     },
     google: {

@@ -11,6 +11,8 @@ function getS3Client(): S3Client {
   cachedClient = new S3Client({
     region: s3.region || "auto",
     endpoint: s3.endpoint || undefined,
+    // Custom endpoints (Neon, R2) need bucket-in-path; Neon's TLS cert has no per-bucket subdomain.
+    forcePathStyle: Boolean(s3.endpoint),
     credentials: {
       accessKeyId: s3.accessKeyId,
       secretAccessKey: s3.secretAccessKey,
