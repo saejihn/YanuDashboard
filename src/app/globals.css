@@ -316,9 +316,30 @@ body {
 /* Grayscale smoothing thins dark text on light backgrounds; keep it for dark mode only */
 :root:not([data-theme="dark"]) body { -webkit-font-smoothing: auto; -moz-osx-font-smoothing: auto; }
 
+/* One typeface everywhere: numbers keep fixed-width digits; only real code is monospace */
 .font-mono-tabular {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
+}
+
+code,
+pre,
+kbd,
+code.font-mono-tabular,
+pre.font-mono-tabular {
+  font-family: var(--font-mono);
+}
+
+strong,
+b {
+  font-weight: 600;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
 }
 
 .tabular-nums {
