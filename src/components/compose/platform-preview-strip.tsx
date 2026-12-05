@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { FormattedPlatformPost } from "@/lib/platforms/formatter";
 import type { Platform } from "@/lib/store/types";
+import { PlatformBadge } from "@/components/ui/platform-badge";
 import { formatScheduledLabel } from "@/lib/ui/composer-helpers";
 
 interface PreviewPlatformMeta {
@@ -152,6 +153,7 @@ export function PlatformPreviewStrip({
                       isSelected ? "bg-[#565b70]" : "bg-[#b9c8d6]"
                     }`}
                   />
+                  <PlatformBadge platform={meta.platform} showLabel={false} />
                   <span className="text-[13px] font-medium text-[#34384a]">
                     {meta.label}
                   </span>

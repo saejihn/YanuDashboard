@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Ban, CheckCircle2, Link2, Unlink } from "lucide-react";
 import type { PlatformSummary } from "@/components/shell/studio-shell";
 import type { Platform } from "@/lib/store/types";
+import { PlatformBadge } from "@/components/ui/platform-badge";
 
 const ENV_HINTS: Record<Platform, string[]> = {
   youtube: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
@@ -132,6 +133,7 @@ export function ConnectionsPanel() {
                       item.connected ? "bg-[#38a87e]" : "bg-[#b9c8d6]"
                     }`}
                   />
+                  <PlatformBadge platform={item.platform} size="md" showLabel={false} />
                   <h2 className="text-[15px] font-medium text-[#34384a]">
                     {item.capabilities.label}
                   </h2>

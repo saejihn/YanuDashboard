@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   CalendarClock,
   ExternalLink,
@@ -10,6 +10,11 @@ import {
   Send,
 } from "lucide-react";
 import type { Platform } from "@/lib/store/types";
+import { PlatformBadge } from "@/components/ui/platform-badge";
+import {
+  commentPlatformFilters,
+  filterCommentsByPlatform,
+} from "@/lib/ui/composer-helpers";
 
 interface PostTargetView {
   id: string;
@@ -82,6 +87,9 @@ export function PostsWorkspace() {
   const [comments, setComments] = useState<CommentView[]>([]);
   const [commentNotes, setCommentNotes] = useState<Partial<Record<Platform, string>>>({});
   const [loadingComments, setLoadingComments] = useState(false);
+  const [commentFilter, setCommentFilter] = useState<Platform | "all">("all");
+  // Ignore comment responses for a selection the user has already moved away from.
+  const commentRequestId = useRef(0);
 
   const [commentText, setCommentText] = useState("");
   const [commentPlatforms, setCommentPlatforms] = useState<Platform[]>([]);
@@ -144,6 +152,8 @@ export function PostsWorkspace() {
       setCommentNotes({});
       return;
     }
+    const requestId = ++commentRequestId.current;
+    setCommentFilter("all");
     setLoadingComments(true);
     setCommentFeedback(null);
     try {
@@ -163,15 +173,16 @@ export function PostsWorkspace() {
         );
       }
       const res = await fetch(`/api/v1/comments?${params.toString()}`);
-      if (!res.ok) return;
+      if (!res.ok || requestId !== commentRequestId.current) return;
       const data = (await res.json()) as {
         comments: CommentView[];
         notes: Partial<Record<Platform, string>>;
       };
+      if (requestId !== commentRequestId.current) return;
       setComments(data.comments);
       setCommentNotes(data.notes ?? {});
     } finally {
-      setLoadingComments(false);
+      if (requestId === commentRequestId.current) setLoadingComments(false);
     }
   }, []);
 
@@ -308,7 +319,7 @@ export function PostsWorkspace() {
                                     : "bg-[#565b70]"
                           }`}
                         />
-                        <span>{PLATFORM_LABELS[t.platform]}</span>
+                        <PlatformBadge platform={t.platform} />
                         {t.status === "scheduled" && t.scheduledAt ? (
                           <span className="font-mono-tabular text-[#8c92a8]">
                             · {formatDate(t.scheduledAt)}
@@ -348,7 +359,7 @@ export function PostsWorkspace() {
                             {rp.title}
                           </span>
                           <span className="shrink-0 font-mono-tabular text-[11px] text-[#8c92a8]">
-                            {PLATFORM_LABELS[rp.platform]}
+                            <PlatformBadge platform={rp.platform} />
                           </span>
                         </div>
                         <div className="mt-1 font-mono-tabular text-[11px] text-[#8c92a8]">
@@ -385,7 +396,7 @@ export function PostsWorkspace() {
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 text-[#565b70] hover:underline"
                       >
-                        <span>{PLATFORM_LABELS[t.platform]}</span>
+                        <PlatformBadge platform={t.platform} />
                         <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
                       </a>
                     ) : t.status === "scheduled" ? (
@@ -395,7 +406,7 @@ export function PostsWorkspace() {
                       >
                         <CalendarClock className="h-3 w-3" strokeWidth={1.5} />
                         <span>
-                          {PLATFORM_LABELS[t.platform]} ·{" "}
+                          <PlatformBadge platform={t.platform} /> ·{" "}
                           {t.scheduledAt ? formatDate(t.scheduledAt) : "scheduled"}
                         </span>
                         <button
@@ -422,7 +433,7 @@ export function PostsWorkspace() {
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 text-[#565b70] hover:underline"
                   >
-                    <span>Open on {PLATFORM_LABELS[selected.post.platform]}</span>
+                    <span className="inline-flex items-center gap-1">Open on <PlatformBadge platform={selected.post.platform} /></span>
                     <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
                   </a>
                 )}
@@ -439,6 +450,35 @@ export function PostsWorkspace() {
               </div>
             ))}
 
+            {/* Per-platform comment filter */}
+            {(() => {
+              const platforms =
+                selected.kind === "studio"
+                  ? selected.post.targets.filter((t) => t.remotePostId).map((t) => t.platform)
+                  : [selected.post.platform];
+              const filters = commentPlatformFilters(platforms);
+              return filters.length > 2 ? (
+                <div className="mt-4 flex flex-wrap gap-1.5 text-[12px]" role="tablist">
+                  {filters.map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      role="tab"
+                      aria-selected={commentFilter === f}
+                      onClick={() => setCommentFilter(f)}
+                      className={`rounded-[7px] border px-2.5 py-1 transition-colors duration-150 ${
+                        commentFilter === f
+                          ? "border-[rgba(86,91,112,0.26)] bg-[#e6eaf4] font-medium text-[#404457]"
+                          : "border-[rgba(64,68,87,0.1)] bg-white/70 text-[#646a82]"
+                      }`}
+                    >
+                      {f === "all" ? "All" : <PlatformBadge platform={f} />}
+                    </button>
+                  ))}
+                </div>
+              ) : null;
+            })()}
+
             {/* Comments list */}
             <div className="my-4 flex-1 space-y-2.5 overflow-y-auto">
               {loadingComments ? (
@@ -446,13 +486,13 @@ export function PostsWorkspace() {
                   <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#565b70]" strokeWidth={1.5} />
                   Loading comments
                 </div>
-              ) : comments.length === 0 ? (
+              ) : filterCommentsByPlatform(comments, commentFilter).length === 0 ? (
                 <div className="flex h-32 flex-col items-center justify-center text-[13px] text-[#8c92a8]">
                   <MessageSquare className="mb-2 h-4 w-4" strokeWidth={1.5} />
                   <span>No comments yet on this post</span>
                 </div>
               ) : (
-                comments.map((c) => (
+                filterCommentsByPlatform(comments, commentFilter).map((c) => (
                   <div
                     key={`${c.platform}:${c.id}`}
                     className="aero-well rounded-[12px] px-3.5 py-2.5"
@@ -462,7 +502,7 @@ export function PostsWorkspace() {
                         {c.authorName}
                       </span>
                       <span className="font-mono-tabular text-[#8c92a8]">
-                        {PLATFORM_LABELS[c.platform]} · {formatDate(c.publishedAt)}
+                        <PlatformBadge platform={c.platform} /> · {formatDate(c.publishedAt)}
                       </span>
                     </div>
                     <p className="mt-1 text-[13px] leading-5 text-[#646a82]">
@@ -506,7 +546,7 @@ export function PostsWorkspace() {
                                 : "border-[rgba(64,68,87,0.1)] bg-white/70 text-[#646a82]"
                           }`}
                         >
-                          {PLATFORM_LABELS[t.platform]}
+                          <PlatformBadge platform={t.platform} />
                           {isTikTok ? " (API unsupported)" : ""}
                         </button>
                       );

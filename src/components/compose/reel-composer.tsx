@@ -19,6 +19,7 @@ import {
   type PlatformOverride,
 } from "@/lib/platforms/formatter";
 import { ALL_PLATFORMS, type Platform } from "@/lib/store/types";
+import { PlatformBadge } from "@/components/ui/platform-badge";
 import {
   buildSubmitActionLabel,
   defaultSelectedPlatforms,
@@ -860,7 +861,8 @@ export function ReelComposer() {
                           ) : null}
                         </span>
                         <div>
-                          <div className="text-[13px] font-medium text-[#34384a]">
+                          <div className="flex items-center gap-1.5 text-[13px] font-medium text-[#34384a]">
+                            <PlatformBadge platform={meta.platform} showLabel={false} />
                             {meta.label}
                           </div>
                           <div className="text-[12px] text-[#8c92a8]">
@@ -1106,6 +1108,7 @@ export function ReelComposer() {
                                   : "bg-[#565b70]"
                           }`}
                         />
+                        <PlatformBadge platform={t.platform} showLabel={false} />
                         <span className="font-medium text-[#34384a]">
                           {DEFAULT_META[t.platform].label}
                         </span>
