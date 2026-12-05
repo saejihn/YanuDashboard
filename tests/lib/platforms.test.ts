@@ -401,6 +401,20 @@ describe("adapter status, metrics and management", () => {
     expect(await facebookAdapter.getVideoStatus!(account, "vid_1")).toBe("unknown");
   });
 
+  it("Instagram getVideoStatus: code 100 is missing only when the account is still readable", async () => {
+    const account = makeAccount("instagram", { igUserId: "ig_1" });
+    routeFetch([
+      [/\/m_1\?/, () => json({ error: { code: 100, message: "does not exist" } }, 400)],
+      [/\/ig_1\?/, () => json({ id: "ig_1" })],
+    ]);
+    expect(await instagramAdapter.getVideoStatus!(account, "m_1")).toBe("missing");
+    routeFetch([
+      [/\/m_1\?/, () => json({ error: { code: 100, message: "cannot be loaded due to missing permissions" } }, 400)],
+      [/\/ig_1\?/, () => json({ error: { code: 190, message: "token" } }, 400)],
+    ]);
+    expect(await instagramAdapter.getVideoStatus!(account, "m_1")).toBe("unknown");
+  });
+
   it("Instagram getVideoMetrics keeps likes/comments when insights permission is missing", async () => {
     routeFetch([
       [/\/insights\?/, () => json({ error: { code: 10, message: "permission" } }, 403)],

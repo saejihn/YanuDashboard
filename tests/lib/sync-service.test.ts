@@ -106,6 +106,49 @@ describe("sync service", () => {
     expect((await syncRemovedVideos({ adapterOverride: limited.adapterOverride, maxChecks: 1 })).checked).toBe(1);
   });
 
+  it("a platform suddenly reporting most videos missing is treated as lost access, not deletions", async () => {
+    const store = setupSeededStore();
+    await store.upsertTrackedVideos(
+      ["a", "b", "c", "d", "e", "f"].map((id) => ({ ...remote("instagram", `ig_${id}`), publishedAt: new Date("2026-12-01") })),
+    );
+    const { adapterOverride } = stub({ status: "missing" });
+    const res = await syncRemovedVideos({ adapterOverride, maxChecks: 40 });
+    expect(res.removed.filter((r) => r.platform === "instagram")).toEqual([]);
+    const ig = (await store.listTrackedVideos({ platform: "instagram", includeRemoved: true }));
+    expect(ig.every((v) => v.status === "live")).toBe(true);
+  });
+
+  it("discovery brings back a video wrongly marked removed when the platform lists it again", async () => {
+    const store = setupSeededStore();
+    const [seeded] = await store.listPostsWithTargets(1);
+    const yt = seeded.targets.find((t) => t.platform === "youtube")!;
+    await store.upsertTrackedVideos([{ ...remote("youtube", "ext_back"), publishedAt: new Date("2026-12-01") }]);
+    await syncRemovedVideos({ adapterOverride: stub({ status: "missing" }).adapterOverride });
+    const { adapterOverride } = stub({
+      recent: (p) => (p === "youtube" ? [remote("youtube", "ext_back"), remote("youtube", yt.remotePostId!)] : []),
+    });
+    await discoverExternalVideos({ adapterOverride });
+    const tracked = await store.listTrackedVideos({ platform: "youtube", includeRemoved: true });
+    expect(tracked.find((v) => v.remotePostId === "ext_back")?.status).toBe("live");
+    const after = await store.getPostWithTargets(seeded.id);
+    const target = after!.targets.find((t) => t.platform === "youtube")!;
+    expect(target.status).toBe("published");
+    expect(target.removedAt).toBeNull();
+    expect(after!.status).not.toBe("removed");
+  });
+
+  it("a disconnected platform's videos do not crowd out checks for connected ones", async () => {
+    const store = setupSeededStore();
+    await store.upsertTrackedVideos(
+      Array.from({ length: 5 }, (_, i) => ({ ...remote("instagram", `old_${i}`), publishedAt: new Date("2026-11-01") })),
+    );
+    await store.deletePlatformAccount("instagram");
+    const { checked, adapterOverride } = stub({ status: "live" });
+    await syncRemovedVideos({ adapterOverride, maxChecks: 2 });
+    expect(checked).toHaveLength(2);
+    expect(checked.some((c) => c.startsWith("instagram:"))).toBe(false);
+  });
+
   it("discoverExternalVideos stores only videos not already on a dashboard target", async () => {
     const store = setupSeededStore();
     const { adapterOverride } = stub({

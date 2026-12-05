@@ -1,5 +1,5 @@
 import { getPlatformAdapter, isEffectiveAccountForPlatform } from "@/lib/platforms";
-import type { PlatformAdapter } from "@/lib/platforms/types";
+import type { PlatformAdapter, VideoStatus } from "@/lib/platforms/types";
 import { getStore } from "@/lib/store";
 import type { Platform, PlatformAccountRecord, PostWithDetails } from "@/lib/store/types";
 import { mapLimit } from "@/lib/concurrency";
@@ -7,6 +7,11 @@ import { ensureFreshAccountToken } from "./publish";
 
 /** Platform existence checks in flight at once. */
 const STATUS_CHECK_CONCURRENCY = 6;
+/**
+ * A platform that reports at least this many videos missing in one run, and at least half of what was
+ * checked, has more likely lost access (account switched, permission revoked) than had them all deleted.
+ */
+const MASS_MISSING_MIN = 5;
 
 export interface SyncOptions {
   adapterOverride?: (platform: Platform) => PlatformAdapter | undefined;
@@ -66,6 +71,26 @@ export async function markVideoRemoved(
   });
 }
 
+/** Reverses "removed" for videos the platform has just listed as existing. */
+async function markVideosLive(platform: Platform, remotePostIds: string[]): Promise<void> {
+  if (remotePostIds.length === 0) return;
+  const store = getStore();
+  const ids = new Set(remotePostIds);
+  for (const v of await store.listTrackedVideos({ platform, includeRemoved: true })) {
+    if (v.status === "removed" && ids.has(v.remotePostId)) {
+      await store.updateTrackedVideo(platform, v.remotePostId, { status: "live", removedAt: null });
+    }
+  }
+  for (const post of await store.listPostsWithTargets(RECENT_POST_SCAN)) {
+    const hits = post.targets.filter(
+      (t) => t.platform === platform && t.status === "removed" && t.remotePostId && ids.has(t.remotePostId),
+    );
+    if (hits.length === 0) continue;
+    for (const t of hits) await store.updatePostTarget(t.id, { status: "published", removedAt: null });
+    if (post.status === "removed") await store.updatePostStatus(post.id, "published");
+  }
+}
+
 /** Stores the connected accounts' recent videos (up to 50 each) that the dashboard did not post. */
 export async function discoverExternalVideos(opts?: SyncOptions): Promise<number> {
   const store = getStore();
@@ -75,9 +100,10 @@ export async function discoverExternalVideos(opts?: SyncOptions): Promise<number
     try {
       const adapter = adapterFor(account.platform, opts);
       const fresh = await ensureFreshAccountToken(account, adapter);
-      const recent = (await adapter.listRecentPosts(fresh, 50)).filter(
-        (v) => !known.has(`${v.platform}:${v.remotePostId}`),
-      );
+      const listed = await adapter.listRecentPosts(fresh, 50);
+      // Listed by the platform means it exists: undo any wrong "removed".
+      await markVideosLive(account.platform, listed.map((v) => v.remotePostId));
+      const recent = listed.filter((v) => !known.has(`${v.platform}:${v.remotePostId}`));
       await store.upsertTrackedVideos(
         recent.map((v) => ({
           platform: v.platform,
@@ -110,6 +136,7 @@ export async function syncRemovedVideos(
   const due = (at: Date | null) => !at || at.getTime() < cutoff;
 
   const posts = await store.listPostsWithTargets(RECENT_POST_SCAN);
+  const accounts = await connectedAccounts();
   const candidates = [
     ...posts.flatMap((p) =>
       p.targets
@@ -120,10 +147,11 @@ export async function syncRemovedVideos(
       .filter((v) => due(v.checkedAt))
       .map((v) => ({ targetId: null, platform: v.platform, remotePostId: v.remotePostId, checkedAt: v.checkedAt })),
   ]
+    // A disconnected platform's videos can't be checked; leaving them in would crowd out the others.
+    .filter((c) => accounts.has(c.platform))
     .sort((a, b) => (a.checkedAt?.getTime() ?? 0) - (b.checkedAt?.getTime() ?? 0))
     .slice(0, opts.maxChecks ?? 40);
 
-  const accounts = await connectedAccounts();
   // Refresh each platform's token once, not once per parallel check.
   const fresh = new Map<Platform, PlatformAccountRecord | null>();
   await Promise.all(
@@ -137,27 +165,43 @@ export async function syncRemovedVideos(
       }
     }),
   );
-  const removed: Array<{ platform: Platform; remotePostId: string }> = [];
-  let checked = 0;
-  await mapLimit(candidates, STATUS_CHECK_CONCURRENCY, async (c) => {
+  const results = await mapLimit(candidates, STATUS_CHECK_CONCURRENCY, async (c) => {
     const account = fresh.get(c.platform);
     const adapter = adapterFor(c.platform, opts);
-    if (!account || !adapter.getVideoStatus) return;
-    let status: "live" | "missing" | "unknown" = "unknown";
-    try {
-      status = await adapter.getVideoStatus(account, c.remotePostId);
-    } catch {
-      status = "unknown";
+    let status: VideoStatus = "unknown";
+    if (account && adapter.getVideoStatus) {
+      try {
+        status = await adapter.getVideoStatus(account, c.remotePostId);
+      } catch {
+        status = "unknown";
+      }
     }
-    checked++;
-    if (status === "missing") {
-      await markVideoRemoved(c.platform, c.remotePostId, now);
-      removed.push({ platform: c.platform, remotePostId: c.remotePostId });
-    } else if (c.targetId) {
-      await store.updatePostTarget(c.targetId, { checkedAt: now });
-    } else {
-      await store.updateTrackedVideo(c.platform, c.remotePostId, { checkedAt: now });
-    }
+    return { ...c, status };
   });
-  return { checked, removed };
+
+  const byPlatform = new Map<Platform, { missing: number; total: number }>();
+  for (const r of results) {
+    const n = byPlatform.get(r.platform) ?? { missing: 0, total: 0 };
+    n.total++;
+    if (r.status === "missing") n.missing++;
+    byPlatform.set(r.platform, n);
+  }
+  const lostAccess = (p: Platform) => {
+    const n = byPlatform.get(p)!;
+    return n.missing >= MASS_MISSING_MIN && n.missing * 2 >= n.total;
+  };
+
+  const removed: Array<{ platform: Platform; remotePostId: string }> = [];
+  for (const r of results) {
+    if (r.status === "missing" && !lostAccess(r.platform)) {
+      await markVideoRemoved(r.platform, r.remotePostId, now);
+      removed.push({ platform: r.platform, remotePostId: r.remotePostId });
+    } else if (r.targetId) {
+      // Any other answer (live, unknown, suspected lost access) just counts as checked.
+      await store.updatePostTarget(r.targetId, { checkedAt: now });
+    } else {
+      await store.updateTrackedVideo(r.platform, r.remotePostId, { checkedAt: now });
+    }
+  }
+  return { checked: results.length, removed };
 }

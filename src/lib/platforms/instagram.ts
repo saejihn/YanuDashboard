@@ -448,10 +448,13 @@ export const instagramAdapter: PlatformAdapter = {
     };
   },
   async getVideoStatus(account, remotePostId) {
-    const { token } = igAuth(account);
+    const { token, igUserId } = igAuth(account);
     const r = await graphFetch(`${GRAPH_BASE}/${encodeURIComponent(remotePostId)}?fields=id&access_token=${token}`);
     if (r.ok) return "live";
-    return isNotFound(r) ? "missing" : "unknown";
+    if (!isNotFound(r)) return "unknown";
+    // Code 100 also means "no permission to load it"; only trust it while the account itself is readable.
+    const me = await graphFetch(`${GRAPH_BASE}/${encodeURIComponent(igUserId)}?fields=id&access_token=${token}`);
+    return me.ok ? "missing" : "unknown";
   },
 
   async getVideoMetrics(account, remotePostIds) {
