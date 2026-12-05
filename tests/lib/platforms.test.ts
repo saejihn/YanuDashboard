@@ -452,5 +452,21 @@ describe("adapter status, metrics and management", () => {
       expect.objectContaining({ remotePostId: "v1", title: "Clip", remoteUrl: "https://youtube.com/shorts/v1" }),
     ]);
   });
+
+  it("cuts titles on whole characters so emoji are never split", async () => {
+    const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    const caption = `${"a".repeat(59)}😀 more text`;
+    routeFetch([
+      [/video_reels\?/, () => json({ data: [{ id: "f1", description: caption, permalink_url: "/reel/f1", created_time: "2026-12-04T13:18:13+0000" }] })],
+      [/\/media\?/, () => json({ data: [{ id: "i1", caption, permalink: "https://instagram.com/p/i1", timestamp: "2026-12-04T13:18:13+0000" }] })],
+    ]);
+    const [fb] = await facebookAdapter.listRecentPosts(makeAccount("facebook", { pageId: "p1" }), 5);
+    const [ig] = await instagramAdapter.listRecentPosts(makeAccount("instagram", { igUserId: "u1" }), 5);
+    expect(LONE_SURROGATE.test(fb.title)).toBe(false);
+    expect(LONE_SURROGATE.test(ig.title)).toBe(false);
+    expect(Array.from(fb.title)).toHaveLength(60);
+    const yt = formatPostForPlatform("youtube", { title: "b".repeat(99) + "😀😀", description: "", hashtags: [] });
+    expect(LONE_SURROGATE.test(yt.title ?? "")).toBe(false);
+  });
 });
 

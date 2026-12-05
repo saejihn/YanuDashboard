@@ -69,6 +69,12 @@ export const PLATFORM_HASHTAG_RULES: Record<Platform, PlatformHashtagRule> = {
   },
 };
 
+/** Cuts to `max` characters without splitting an emoji (a lone surrogate breaks JSON APIs and Postgres). */
+export function truncateText(text: string, max: number): string {
+  const chars = Array.from(text);
+  return chars.length <= max ? text : chars.slice(0, max).join("");
+}
+
 export function normalizeHashtagToken(raw: string): string {
   const stripped = raw.trim().replace(/^#+/, "");
   const cleaned = stripped.replace(/[^a-zA-Z0-9_]/g, "");
@@ -144,8 +150,8 @@ export function formatPostForPlatform(
       baseDescription.split(/\r?\n/)[0] ??
       "Untitled Reel"
     ).trim();
-    if (rawTitle.length > YOUTUBE_MAX_TITLE) {
-      title = rawTitle.slice(0, YOUTUBE_MAX_TITLE - 1).trimEnd() + "…";
+    if (Array.from(rawTitle).length > YOUTUBE_MAX_TITLE) {
+      title = truncateText(rawTitle, YOUTUBE_MAX_TITLE - 1).trimEnd() + "…";
       warnings.push(
         `YouTube title truncated to ${YOUTUBE_MAX_TITLE} characters.`,
       );

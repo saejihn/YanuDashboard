@@ -11,7 +11,7 @@ import {
 } from "./meta-graph";
 import { last28Windows } from "@/lib/time";
 import type { MediaAssetRecord, MetricValues, PlatformAccountRecord } from "@/lib/store/types";
-import type { FormattedPlatformPost } from "./formatter";
+import { truncateText, type FormattedPlatformPost } from "./formatter";
 import type {
   AccountMetrics,
   BoundAccountOption,
@@ -304,7 +304,7 @@ export const facebookAdapter: PlatformAdapter = {
     return (json.data ?? []).map((item) => ({
       platform: "facebook",
       remotePostId: item.id,
-      title: (item.description ?? "Facebook Reel").split("\n")[0].slice(0, 60),
+      title: truncateText((item.description ?? "Facebook Reel").split("\n")[0], 60),
       caption: item.description ?? "",
       remoteUrl:
         item.permalink_url ?? `https://www.facebook.com/reel/${item.id}`,

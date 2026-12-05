@@ -11,7 +11,7 @@ import {
 } from "./meta-graph";
 import { last28Windows } from "@/lib/time";
 import type { MediaAssetRecord, MetricValues, PlatformAccountRecord } from "@/lib/store/types";
-import type { FormattedPlatformPost } from "./formatter";
+import { truncateText, type FormattedPlatformPost } from "./formatter";
 import type {
   AccountMetrics,
   BoundAccountOption,
@@ -365,7 +365,7 @@ export const instagramAdapter: PlatformAdapter = {
     return (json.data ?? []).map((item) => ({
       platform: "instagram",
       remotePostId: item.id,
-      title: (item.caption ?? "Instagram Reel").split("\n")[0].slice(0, 60),
+      title: truncateText((item.caption ?? "Instagram Reel").split("\n")[0], 60),
       caption: item.caption ?? "",
       remoteUrl: item.permalink ?? `https://www.instagram.com/reel/${item.id}/`,
       thumbnailUrl: item.thumbnail_url ?? null,
