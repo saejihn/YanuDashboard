@@ -880,19 +880,19 @@ export function ReelComposer() {
                     >
                       <div className="flex items-center gap-3">
                         <span
-                          className={`flex h-4 w-4 items-center justify-center rounded-full border ${
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
                             selected
-                              ? "border-[#565b70] bg-[#565b70] text-white"
-                              : "border-[rgba(64,68,87,0.22)] bg-white/80"
+                              ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                              : "border-[var(--text-muted)] bg-transparent"
                           }`}
                         >
                           {selected ? (
-                            <Check className="h-3 w-3" strokeWidth={2.5} />
+                            <Check className="h-3.5 w-3.5" strokeWidth={3} />
                           ) : null}
                         </span>
                         <div>
-                          <div className="flex items-center gap-1.5 text-[13px] font-medium text-[#34384a]">
-                            <PlatformBadge platform={meta.platform} showLabel={false} />
+                          <div className="flex items-center gap-2 text-[13px] font-medium text-[#34384a]">
+                            <PlatformBadge platform={meta.platform} showLabel={false} solid />
                             {meta.label}
                           </div>
                           <div className="text-[12px] text-[#8c92a8]">
