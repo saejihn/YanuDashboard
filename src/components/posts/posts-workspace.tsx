@@ -24,6 +24,8 @@ interface PostTargetView {
   status: string;
   errorMessage: string | null;
   scheduledAt?: string | null;
+  firstCommentStatus?: "none" | "pending" | "posting" | "posted" | "failed";
+  firstCommentError?: string | null;
 }
 
 interface StudioPostView {
@@ -31,6 +33,7 @@ interface StudioPostView {
   title: string;
   description: string;
   hashtags: string[];
+  firstComment?: string;
   source: string;
   status: string;
   createdAt: string;
@@ -97,10 +100,10 @@ export function PostsWorkspace() {
   const [commentFeedback, setCommentFeedback] = useState<string | null>(null);
   const [publishingTarget, setPublishingTarget] = useState<string | null>(null);
 
-  async function handlePublishNow(postId: string, platform: Platform) {
+  async function handlePublishNow(postId: string, platform: Platform, action = "retry") {
     setPublishingTarget(`${postId}:${platform}`);
     try {
-      const res = await fetch(`/api/v1/posts/${postId}/retry`, {
+      const res = await fetch(`/api/v1/posts/${postId}/${action}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ platform }),
@@ -439,6 +442,53 @@ export function PostsWorkspace() {
                 )}
               </div>
             </div>
+
+            {/* First comment status + pin links */}
+            {selected.kind === "studio" && selected.post.firstComment ? (
+              <div className="mt-4 rounded-[10px] border border-[rgba(64,68,87,0.1)] bg-white/70 px-3 py-2.5 text-[12px] text-[#404457]">
+                <div className="mb-1.5 font-medium text-[#34384a]">First comment</div>
+                <p className="mb-2 whitespace-pre-wrap text-[#646a82]">{selected.post.firstComment}</p>
+                <ul className="space-y-1">
+                  {selected.post.targets
+                    .filter((t) => t.firstCommentStatus && t.firstCommentStatus !== "none")
+                    .map((t) => (
+                      <li key={t.id} className="flex flex-wrap items-center gap-2">
+                        <PlatformBadge platform={t.platform} />
+                        {t.firstCommentStatus === "posted" ? (
+                          <span className="text-[#2f855a]">Posted</span>
+                        ) : t.firstCommentStatus === "failed" ? (
+                          <>
+                            <span className="text-[#c2410c]" title={t.firstCommentError ?? undefined}>
+                              Failed{t.firstCommentError ? `: ${t.firstCommentError}` : ""}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={publishingTarget === `${selected.post.id}:${t.platform}`}
+                              onClick={() => void handlePublishNow(selected.post.id, t.platform, "first-comment")}
+                              className="font-medium text-[#34384a] hover:underline disabled:opacity-50"
+                            >
+                              Retry comment
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-[#8c92a8]">Waiting for the video to go live</span>
+                        )}
+                        {t.status === "published" && t.remoteUrl ? (
+                          <a
+                            href={t.remoteUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[#565b70] hover:underline"
+                          >
+                            Pin on {PLATFORM_LABELS[t.platform]}
+                            <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
+                          </a>
+                        ) : null}
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            ) : null}
 
             {/* Platform capability notes (e.g. TikTok) */}
             {Object.entries(commentNotes).map(([plat, note]) => (

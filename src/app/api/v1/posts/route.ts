@@ -5,6 +5,7 @@ import { listUnifiedPosts } from "@/lib/services/comments";
 import {
   createAndStartPublish,
   executePostTargets,
+  FIRST_COMMENT_MAX,
   processDueScheduledTargets,
 } from "@/lib/services/publish";
 import type { Platform } from "@/lib/store/types";
@@ -28,6 +29,7 @@ const createPostSchema = z.object({
     )
     .optional(),
   publish: z.boolean().default(true),
+  firstComment: z.string().max(FIRST_COMMENT_MAX).optional(),
 });
 
 export async function GET(req: Request) {
@@ -78,6 +80,7 @@ export async function POST(req: Request) {
         | Partial<Record<Platform, string | null>>
         | undefined,
       source: auth.actor === "owner" ? "web" : "api",
+      firstComment: parsed.data.firstComment,
       publish: parsed.data.publish,
     });
 

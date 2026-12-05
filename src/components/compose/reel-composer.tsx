@@ -85,6 +85,7 @@ export function ReelComposer() {
   ]);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [firstComment, setFirstComment] = useState("");
 
   // Hashtag mode: per-platform by default with one-click option to unify
   const [hashtagMode, setHashtagMode] = useState<"per_platform" | "unified">(
@@ -453,6 +454,7 @@ export function ReelComposer() {
           overrides: effectiveOverrides,
           ...scheduledPayload,
           publish,
+          firstComment: firstComment.trim() || undefined,
         }),
       });
       const data = (await res.json()) as {
@@ -621,6 +623,34 @@ export function ReelComposer() {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Write your Reel description. Inline #hashtags are deduplicated automatically."
+              className="aero-input w-full resize-none rounded-[10px] p-3 text-[14px] leading-5"
+            />
+          </div>
+
+          {/* First comment */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label
+                htmlFor="reel-first-comment"
+                className="text-[13px] font-medium text-[#34384a]"
+              >
+                First comment <span className="font-normal text-[#8c92a8]">(optional)</span>
+              </label>
+              <span
+                className={`font-mono-tabular text-[12px] ${
+                  firstComment.length > 2200 ? "text-[#c2410c]" : "text-[#8c92a8]"
+                }`}
+              >
+                {firstComment.length} / 2200
+              </span>
+            </div>
+            <textarea
+              id="reel-first-comment"
+              rows={2}
+              maxLength={2200}
+              value={firstComment}
+              onChange={(e) => setFirstComment(e.target.value)}
+              placeholder="Posted on every platform as soon as the video is live. Pin it from each app."
               className="aero-input w-full resize-none rounded-[10px] p-3 text-[14px] leading-5"
             />
           </div>

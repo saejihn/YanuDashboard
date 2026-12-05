@@ -33,7 +33,11 @@ export interface CreatePublishInput {
   scheduledByPlatform?: Partial<Record<Platform, string | null>>;
   source?: PostSource;
   publish?: boolean;
+  /** Posted on every platform once that platform's video is live. Max 2200 chars. */
+  firstComment?: string;
 }
+
+export const FIRST_COMMENT_MAX = 2200;
 
 export interface ExecutionOptions {
   adapterOverride?: (platform: Platform) => PlatformAdapter | undefined;
@@ -183,6 +187,12 @@ export async function createAndStartPublish(
 
   const isPublish = input.publish !== false;
   const now = new Date();
+  const firstComment = input.firstComment?.trim() ?? "";
+  if (firstComment.length > FIRST_COMMENT_MAX) {
+    throw new Error(`First comment must be at most ${FIRST_COMMENT_MAX} characters`);
+  }
+  const firstCommentStatusFor = (platform: Platform) =>
+    firstComment && platform !== "tiktok" ? ("pending" as const) : ("none" as const);
 
   const targetInputs = requestedPlatforms.map((platform) => {
     const account = accountByPlatform.get(platform) ?? null;
@@ -199,6 +209,7 @@ export async function createAndStartPublish(
         remoteUrl: null,
         errorMessage: `No ${platform} account connected`,
         scheduledAt: null,
+        firstCommentStatus: firstCommentStatusFor(platform),
       };
     }
     return {
@@ -209,6 +220,7 @@ export async function createAndStartPublish(
       remoteUrl: null,
       errorMessage: null,
       scheduledAt,
+      firstCommentStatus: firstCommentStatusFor(platform),
     };
   });
 
@@ -234,6 +246,7 @@ export async function createAndStartPublish(
       >,
       source: input.source ?? "web",
       status: initialPostStatus,
+      firstComment,
     },
     targetInputs,
   );
@@ -327,6 +340,7 @@ export async function executePostTargets(
   if (finalPost) {
     await maybeCleanupStagedMedia(finalPost, opts?.onCleanupMedia);
   }
+  await postPendingFirstComments(postId, opts);
   return store.getPostWithTargets(postId);
 }
 
@@ -358,6 +372,7 @@ export async function pollAndAdvancePostStatus(
   );
   if (processingTargets.length === 0) {
     await maybeCleanupStagedMedia(post, opts?.onCleanupMedia);
+    await postPendingFirstComments(postId, opts);
     return store.getPostWithTargets(postId);
   }
 
@@ -411,6 +426,7 @@ export async function pollAndAdvancePostStatus(
   if (settled) {
     await maybeCleanupStagedMedia(settled, opts?.onCleanupMedia);
   }
+  await postPendingFirstComments(postId, opts);
   return store.getPostWithTargets(postId);
 }
 
@@ -472,4 +488,68 @@ export async function retryPostTarget(
   });
   await store.updatePostStatus(postId, "publishing");
   return executePostTargets(postId, opts);
+}
+
+/**
+ * Posts the post's first comment on every published target still waiting for it.
+ * Exactly-once: each target is claimed atomically before posting, so the cron and
+ * UI polling can both call this without double-posting.
+ */
+export async function postPendingFirstComments(
+  postId: string,
+  opts?: ExecutionOptions,
+): Promise<void> {
+  const store = getStore();
+  const post = await store.getPostWithTargets(postId);
+  if (!post?.firstComment) return;
+  const ready = post.targets.filter(
+    (t) => t.firstCommentStatus === "pending" && t.status === "published" && t.remotePostId,
+  );
+  if (ready.length === 0) return;
+
+  const accounts = (await store.listPlatformAccounts()).filter(isEffectiveAccountForPlatform);
+  const accountByPlatform = new Map(accounts.map((a) => [a.platform, a]));
+
+  for (const target of ready) {
+    if (!(await store.claimFirstComment(target.id))) continue;
+    try {
+      const account = accountByPlatform.get(target.platform);
+      if (!account) throw new Error(`No ${target.platform} account connected`);
+      const adapter = opts?.adapterOverride?.(target.platform) ?? getPlatformAdapter(target.platform);
+      const fresh = await ensureFreshAccountToken(account, adapter);
+      const result = await adapter.postComment(fresh, target.remotePostId!, post.firstComment);
+      if (!result.comment) {
+        throw new Error(result.errorMessage ?? "The platform did not accept the comment");
+      }
+      await store.updatePostTarget(target.id, {
+        firstCommentStatus: "posted",
+        firstCommentId: result.comment.id,
+        firstCommentError: null,
+      });
+    } catch (err) {
+      await store.updatePostTarget(target.id, {
+        firstCommentStatus: "failed",
+        firstCommentError: err instanceof Error ? err.message : "First comment failed",
+      });
+    }
+  }
+}
+
+export async function retryFirstComment(
+  postId: string,
+  platform: Platform,
+  opts?: ExecutionOptions,
+): Promise<PostWithDetails | null> {
+  const store = getStore();
+  const post = await store.getPostWithTargets(postId);
+  if (!post) return null;
+  const target = post.targets.find((t) => t.platform === platform);
+  if (!target) throw new Error(`Platform ${platform} is not a target on post ${postId}`);
+  if (target.status === "removed") throw new Error(`This video was removed on ${platform}`);
+  if (target.firstCommentStatus !== "failed") {
+    throw new Error(`No failed first comment to retry on ${platform}`);
+  }
+  await store.updatePostTarget(target.id, { firstCommentStatus: "pending", firstCommentError: null });
+  await postPendingFirstComments(postId, opts);
+  return store.getPostWithTargets(postId);
 }

@@ -121,6 +121,8 @@ export async function executeMcpTool(
               : undefined,
           scheduledAt:
             typeof args.scheduled_at === "string" ? args.scheduled_at : null,
+          firstComment:
+            typeof args.first_comment === "string" ? args.first_comment : undefined,
           scheduledByPlatform:
             args.scheduled_by_platform &&
             typeof args.scheduled_by_platform === "object"
@@ -282,6 +284,11 @@ export function createYanuMcpServer(scopes: ApiScope[]): McpServer {
       scheduled_by_platform: z
         .record(platformEnum, z.string().nullable())
         .optional(),
+      first_comment: z
+        .string()
+        .max(2200)
+        .optional()
+        .describe("Comment posted on every platform once its video is live (pin it manually)."),
     },
     async (args) => executeMcpTool(scopes, "publish_reel", args),
   );

@@ -9,8 +9,11 @@ import {
   createAndStartPublish,
   executePostTargets,
   pollAndAdvancePostStatus,
+  postPendingFirstComments,
   processDueScheduledTargets,
+  retryFirstComment,
 } from "@/lib/services/publish";
+import { createDemoAdapter } from "@/lib/platforms/demo";
 import type { PlatformAdapter } from "@/lib/platforms/types";
 import type { Platform } from "@/lib/store/types";
 
@@ -333,5 +336,132 @@ describe("publish service", () => {
     expect(publishSpy).not.toHaveBeenCalled();
     expect(finished?.status).toBe("failed");
     expect(finished?.targets[0].errorMessage).toContain("Never post");
+  });
+
+  describe("first comment", () => {
+    async function stageMedia(store: LocalDemoStore) {
+      return store.createMediaAsset({
+        filename: "fc.mp4",
+        mimeType: "video/mp4",
+        sizeBytes: 1024,
+        durationSec: 10,
+        width: 1080,
+        height: 1920,
+        storageKey: null,
+        publicUrl: "https://cdn.example.com/reels/fc.mp4",
+        thumbnailUrl: null,
+      });
+    }
+
+    /** Demo adapters with postComment spied (optionally failing first). */
+    function spyAdapters(failFirst = false) {
+      const calls: Array<{ platform: Platform; remotePostId: string; text: string }> = [];
+      let failNext = failFirst;
+      const cache = new Map<Platform, PlatformAdapter>();
+      const override = (platform: Platform) => {
+        if (!cache.has(platform)) {
+          const demo = createDemoAdapter(platform);
+          cache.set(platform, {
+            ...demo,
+            postComment: async (account, remotePostId, text) => {
+              calls.push({ platform, remotePostId, text });
+              if (failNext) {
+                failNext = false;
+                return { supported: true, errorCode: "API_ERROR", errorMessage: "Comments are turned off" };
+              }
+              return demo.postComment(account, remotePostId, text);
+            },
+          });
+        }
+        return cache.get(platform);
+      };
+      return { calls, opts: { adapterOverride: override, onCleanupMedia: async () => {} } };
+    }
+
+    it("posts the first comment once on each published platform", async () => {
+      const store = setupDemoStore();
+      const media = await stageMedia(store);
+      const { calls, opts } = spyAdapters();
+      const created = await createAndStartPublish({
+        mediaAssetId: media.id, description: "", hashtags: [],
+        platforms: ["youtube", "facebook"], firstComment: "  Pin me  ",
+      });
+      const done = await executePostTargets(created.id, opts);
+      expect(done?.firstComment).toBe("Pin me");
+      for (const t of done!.targets) {
+        expect(t.firstCommentStatus).toBe("posted");
+        expect(t.firstCommentId).toBeTruthy();
+      }
+      expect(calls.map((c) => c.platform).sort()).toEqual(["facebook", "youtube"]);
+      expect(calls.every((c) => c.text === "Pin me")).toBe(true);
+      await postPendingFirstComments(created.id, opts);
+      expect(calls).toHaveLength(2);
+    });
+
+    it("waits for Instagram to finish processing before commenting", async () => {
+      const store = setupDemoStore();
+      const media = await stageMedia(store);
+      const { calls, opts } = spyAdapters();
+      const created = await createAndStartPublish({
+        mediaAssetId: media.id, description: "", hashtags: [], platforms: ["instagram"], firstComment: "hi",
+      });
+      const afterExec = await executePostTargets(created.id, opts);
+      expect(afterExec?.targets[0].status).toBe("processing");
+      expect(afterExec?.targets[0].firstCommentStatus).toBe("pending");
+      expect(calls).toHaveLength(0);
+      const afterPoll = await pollAndAdvancePostStatus(created.id, opts);
+      expect(afterPoll?.targets[0].firstCommentStatus).toBe("posted");
+      expect(calls).toHaveLength(1);
+    });
+
+    it("first comment is posted once under concurrent advancement", async () => {
+      const store = setupDemoStore();
+      const media = await stageMedia(store);
+      const { calls, opts } = spyAdapters();
+      const created = await createAndStartPublish({
+        mediaAssetId: media.id, description: "", hashtags: [], platforms: ["instagram"], firstComment: "hi",
+      });
+      await executePostTargets(created.id, opts);
+      await Promise.all([pollAndAdvancePostStatus(created.id, opts), advanceProcessingPosts(opts)]);
+      expect(calls.filter((c) => c.platform === "instagram")).toHaveLength(1);
+    });
+
+    it("a failed first comment keeps the video published and can be retried", async () => {
+      const store = setupDemoStore();
+      const media = await stageMedia(store);
+      const { calls, opts } = spyAdapters(true);
+      const created = await createAndStartPublish({
+        mediaAssetId: media.id, description: "", hashtags: [], platforms: ["youtube"], firstComment: "hi",
+      });
+      const done = await executePostTargets(created.id, opts);
+      expect(done?.status).toBe("published");
+      expect(done?.targets[0].firstCommentStatus).toBe("failed");
+      expect(done?.targets[0].firstCommentError).toContain("Comments are turned off");
+      const retried = await retryFirstComment(created.id, "youtube", opts);
+      expect(retried?.targets[0].firstCommentStatus).toBe("posted");
+      expect(calls).toHaveLength(2);
+    });
+
+    it("does nothing when no first comment was given", async () => {
+      const store = setupDemoStore();
+      const media = await stageMedia(store);
+      const { calls, opts } = spyAdapters();
+      const created = await createAndStartPublish({
+        mediaAssetId: media.id, description: "", hashtags: [], platforms: ["youtube", "facebook"],
+      });
+      const done = await executePostTargets(created.id, opts);
+      expect(done?.targets.every((t) => t.firstCommentStatus === "none")).toBe(true);
+      expect(calls).toHaveLength(0);
+    });
+
+    it("rejects a first comment over 2200 characters", async () => {
+      const store = setupDemoStore();
+      const media = await stageMedia(store);
+      await expect(
+        createAndStartPublish({
+          mediaAssetId: media.id, description: "", hashtags: [], platforms: ["youtube"], firstComment: "x".repeat(2201),
+        }),
+      ).rejects.toThrow(/2200/);
+    });
   });
 });
