@@ -22,7 +22,9 @@ export interface PlatformCapabilities {
 
 export type VideoStatus = "live" | "missing" | "unknown";
 
-export type ManageResult = { ok: true } | { ok: false; unsupported?: boolean; error: string };
+export type ManageResult =
+  | { ok: true }
+  | { ok: false; unsupported?: boolean; /** Not a video the dashboard knows. */ notFound?: boolean; error: string };
 
 export interface VideoEditPatch {
   title?: string;

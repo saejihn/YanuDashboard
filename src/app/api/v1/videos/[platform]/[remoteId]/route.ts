@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { authorizeRequest } from "@/lib/api-guard";
 import { deleteVideos, editVideo } from "@/lib/services/manage";
+import type { ManageResult } from "@/lib/platforms/types";
 
 const platformSchema = z.enum(["youtube", "instagram", "facebook"]);
 
@@ -15,6 +16,8 @@ const patchSchema = z
   .refine((p) => Object.values(p).some((v) => v !== undefined), {
     message: "Nothing to change",
   });
+
+const statusFor = (r: ManageResult) => (r.ok ? 200 : r.notFound ? 404 : r.unsupported ? 422 : 502);
 
 type Context = { params: Promise<{ platform: string; remoteId: string }> };
 
@@ -43,7 +46,7 @@ export async function PATCH(req: Request, context: Context) {
   }
 
   const result = await editVideo({ ...target, patch: patch.data });
-  return NextResponse.json(result, { status: result.ok ? 200 : result.unsupported ? 422 : 502 });
+  return NextResponse.json(result, { status: statusFor(result) });
 }
 
 export async function DELETE(req: Request, context: Context) {
@@ -54,5 +57,5 @@ export async function DELETE(req: Request, context: Context) {
   if (!target) return NextResponse.json({ error: "Unsupported platform" }, { status: 400 });
 
   const [result] = await deleteVideos({ targets: [target] });
-  return NextResponse.json(result, { status: result.ok ? 200 : result.unsupported ? 422 : 502 });
+  return NextResponse.json(result, { status: statusFor(result) });
 }

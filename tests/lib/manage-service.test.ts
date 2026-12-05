@@ -120,4 +120,15 @@ describe("manage service", () => {
     expect(del).toMatchObject({ ok: false, error: "This video was removed on Facebook" });
     expect(calls).toEqual([]);
   });
+
+  it("refuses IDs that are not a dashboard post or tracked video, without calling the platform", async () => {
+    setupSeededStore();
+    const { calls, opts } = spies();
+    // e.g. a Facebook Page post or comment ID: the Page token could delete it.
+    const [del] = await deleteVideos({ targets: [{ platform: "facebook", remotePostId: "123_page_post" }] }, opts);
+    expect(del).toMatchObject({ ok: false, notFound: true });
+    const edit = await editVideo({ platform: "facebook", remotePostId: "123_page_post", patch: { description: "x" } }, opts);
+    expect(edit).toMatchObject({ ok: false, notFound: true });
+    expect(calls).toEqual([]);
+  });
 });

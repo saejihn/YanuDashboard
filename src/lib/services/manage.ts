@@ -23,6 +23,8 @@ type VideoRef = { platform: Platform; remotePostId: string };
 async function locate(ref: VideoRef): Promise<{
   post?: PostWithDetails;
   target?: PostTargetRecord;
+  /** A dashboard target or tracked video; anything else is refused (a Page token could delete any Page object). */
+  known: boolean;
   removed: boolean;
 }> {
   const store = getStore();
@@ -30,13 +32,19 @@ async function locate(ref: VideoRef): Promise<{
     const target = post.targets.find(
       (t) => t.platform === ref.platform && t.remotePostId === ref.remotePostId,
     );
-    if (target) return { post, target, removed: target.status === "removed" };
+    if (target) return { post, target, known: true, removed: target.status === "removed" };
   }
   const tracked = (await store.listTrackedVideos({ platform: ref.platform, includeRemoved: true })).find(
     (v) => v.remotePostId === ref.remotePostId,
   );
-  return { removed: tracked?.status === "removed" };
+  return { known: Boolean(tracked), removed: tracked?.status === "removed" };
 }
+
+const unknownError = (platform: Platform): ManageResult => ({
+  ok: false,
+  notFound: true,
+  error: `This isn't a ${PLATFORM_NAMES[platform]} video the dashboard tracks`,
+});
 
 const removedError = (platform: Platform): ManageResult => ({
   ok: false,
@@ -66,6 +74,7 @@ export async function editVideo(
   opts?: SyncOptions,
 ): Promise<ManageResult> {
   const found = await locate(input);
+  if (!found.known) return unknownError(input.platform);
   if (found.removed) return removedError(input.platform);
   const result = await withAccount(input, opts, async (adapter, account) =>
     adapter.updateVideo
@@ -89,9 +98,11 @@ export async function deleteVideos(
   const results: Array<VideoRef & ManageResult> = [];
   for (const ref of input.targets) {
     const found = await locate(ref);
-    const result: ManageResult = found.removed
-      ? removedError(ref.platform)
-      : await withAccount(ref, opts, async (adapter, account) =>
+    const result: ManageResult = !found.known
+      ? unknownError(ref.platform)
+      : found.removed
+        ? removedError(ref.platform)
+        : await withAccount(ref, opts, async (adapter, account) =>
           adapter.deleteVideo
             ? adapter.deleteVideo(account, ref.remotePostId)
             : { ok: false, unsupported: true, error: `Deleting is not supported on ${PLATFORM_NAMES[ref.platform]}` },
