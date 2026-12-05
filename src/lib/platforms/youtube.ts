@@ -1,5 +1,6 @@
 import { decryptToken } from "@/lib/crypto";
 import { getEnv } from "@/lib/env";
+import { describeApiError } from "./http";
 import type { MediaAssetRecord, PlatformAccountRecord } from "@/lib/store/types";
 import type { FormattedPlatformPost } from "./formatter";
 import type {
@@ -75,7 +76,14 @@ export const youtubeAdapter: PlatformAdapter = {
       body,
     });
     if (!tokenRes.ok) {
-      throw new Error(`Google token exchange failed (${tokenRes.status})`);
+      const errBody = (await tokenRes.json().catch(() => ({}))) as {
+        error?: string;
+        error_description?: string;
+      };
+      const detail = errBody.error_description || errBody.error || "";
+      throw new Error(
+        `Google token exchange failed (${tokenRes.status})${detail ? `: ${detail}` : ""}`,
+      );
     }
     const tokenJson = (await tokenRes.json()) as {
       access_token: string;
@@ -91,7 +99,7 @@ export const youtubeAdapter: PlatformAdapter = {
       },
     );
     if (!channelRes.ok) {
-      throw new Error(`YouTube channel lookup failed (${channelRes.status})`);
+      throw new Error(await describeApiError("YouTube channel lookup failed", channelRes));
     }
     const channelJson = (await channelRes.json()) as {
       items?: Array<{
@@ -134,7 +142,7 @@ export const youtubeAdapter: PlatformAdapter = {
       }),
     });
     if (!res.ok) {
-      throw new Error(`Google token refresh failed (${res.status})`);
+      throw new Error(await describeApiError("Google token refresh failed", res));
     }
     const json = (await res.json()) as {
       access_token: string;
@@ -195,7 +203,7 @@ export const youtubeAdapter: PlatformAdapter = {
         status: "failed",
         remotePostId: null,
         remoteUrl: null,
-        errorMessage: `YouTube upload init failed (${initRes.status})`,
+        errorMessage: await describeApiError("YouTube upload init failed", initRes),
       };
     }
 
@@ -212,7 +220,7 @@ export const youtubeAdapter: PlatformAdapter = {
         status: "failed",
         remotePostId: null,
         remoteUrl: null,
-        errorMessage: `YouTube binary upload failed (${putRes.status})`,
+        errorMessage: await describeApiError("YouTube binary upload failed", putRes),
       };
     }
 
@@ -338,7 +346,7 @@ export const youtubeAdapter: PlatformAdapter = {
       return {
         supported: true,
         errorCode: "API_ERROR",
-        errorMessage: `YouTube comment failed (${res.status})`,
+        errorMessage: await describeApiError("YouTube comment failed", res),
       };
     }
 

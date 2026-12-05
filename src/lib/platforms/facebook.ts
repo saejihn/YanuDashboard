@@ -1,8 +1,10 @@
-import { decryptToken } from "@/lib/crypto";
+import { decryptToken, encryptToken } from "@/lib/crypto";
 import { getEnv } from "@/lib/env";
+import { describeApiError } from "./http";
 import type { MediaAssetRecord, PlatformAccountRecord } from "@/lib/store/types";
 import type { FormattedPlatformPost } from "./formatter";
 import type {
+  BoundAccountOption,
   OAuthExchangeResult,
   PlatformAdapter,
   PlatformComment,
@@ -11,11 +13,14 @@ import type {
   RemotePost,
 } from "./types";
 
-const GRAPH_BASE = "https://graph.facebook.com/v21.0";
+const GRAPH_BASE = "https://graph.facebook.com/v23.0";
 const FB_SCOPES = [
   "pages_show_list",
   "pages_read_engagement",
   "pages_manage_posts",
+  "pages_read_user_content", // read comments on Page Reels
+  "pages_manage_engagement", // reply to comments as the Page
+  "business_management", // Pages owned through a Business portfolio
 ];
 
 function getRedirectUri(): string {
@@ -47,7 +52,7 @@ export const facebookAdapter: PlatformAdapter = {
       response_type: "code",
       state,
     });
-    return `https://www.facebook.com/v21.0/dialog/oauth?${params.toString()}`;
+    return `https://www.facebook.com/v23.0/dialog/oauth?${params.toString()}`;
   },
 
   async exchangeCode(code: string): Promise<OAuthExchangeResult> {
@@ -62,30 +67,88 @@ export const facebookAdapter: PlatformAdapter = {
         }).toString(),
     );
     if (!tokenRes.ok) {
-      throw new Error(`Facebook token exchange failed (${tokenRes.status})`);
+      const errBody = (await tokenRes.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      const detail = errBody.error?.message || "";
+      throw new Error(
+        `Facebook token exchange failed (${tokenRes.status})${detail ? `: ${detail}` : ""}`,
+      );
     }
-    const userToken = (await tokenRes.json()) as {
+    const shortToken = (await tokenRes.json()) as {
       access_token: string;
       expires_in?: number;
     };
 
+    // Page tokens derived from a long-lived user token never expire; from a short-lived one they die in ~1h.
+    const longRes = await fetch(
+      `${GRAPH_BASE}/oauth/access_token?` +
+        new URLSearchParams({
+          grant_type: "fb_exchange_token",
+          client_id: meta.appId,
+          client_secret: meta.appSecret,
+          fb_exchange_token: shortToken.access_token,
+        }).toString(),
+    );
+    if (!longRes.ok) {
+      throw new Error(await describeApiError("Facebook long-lived token exchange failed", longRes));
+    }
+    const userToken = (await longRes.json()) as { access_token: string };
+
     const pagesRes = await fetch(
-      `${GRAPH_BASE}/me/accounts?fields=id,name,access_token,picture{url}&access_token=${encodeURIComponent(userToken.access_token)}`,
+      `${GRAPH_BASE}/me/accounts?fields=id,name,access_token,tasks,picture{url}&limit=100&access_token=${encodeURIComponent(userToken.access_token)}`,
     );
     if (!pagesRes.ok) {
-      throw new Error(`Facebook Pages lookup failed (${pagesRes.status})`);
+      throw new Error(await describeApiError("Facebook Pages lookup failed", pagesRes));
     }
     const pagesJson = (await pagesRes.json()) as {
       data?: Array<{
         id: string;
         name: string;
-        access_token: string;
+        access_token?: string;
+        tasks?: string[];
         picture?: { data?: { url?: string } };
       }>;
     };
-    const page = pagesJson.data?.[0];
-    if (!page) {
+    const pages = pagesJson.data ?? [];
+    if (pages.length === 0) {
       throw new Error("No Facebook Page found for this Meta account.");
+    }
+
+    const pageTokensEnc: Record<string, string> = {};
+    const availableAccounts: BoundAccountOption[] = pages.map((p) => {
+      const hasTask =
+        !p.tasks ||
+        p.tasks.includes("CREATE_CONTENT") ||
+        p.tasks.includes("MANAGE");
+      const hasToken = Boolean(p.access_token);
+      const canPost = hasTask && hasToken;
+      if (canPost && p.access_token) {
+        pageTokensEnc[p.id] = encryptToken(p.access_token);
+      }
+      return {
+        id: p.id,
+        displayName: p.name,
+        handle: p.name,
+        avatarUrl: p.picture?.data?.url ?? null,
+        linkedPageId: p.id,
+        linkedPageName: p.name,
+        canPost,
+        reason: !hasToken
+          ? "No Page access token returned by Meta."
+          : !hasTask
+            ? "Your Meta role on this Page is missing CREATE_CONTENT permission."
+            : undefined,
+      };
+    });
+
+    const selectedMeta =
+      availableAccounts.find((a) => a.canPost) ?? availableAccounts[0];
+    const page = pages.find((p) => p.id === selectedMeta.id) ?? pages[0];
+    if (!page.access_token) {
+      throw new Error(
+        "Found Facebook Pages, but none returned a Page access token for posting.",
+      );
     }
 
     return {
@@ -97,7 +160,11 @@ export const facebookAdapter: PlatformAdapter = {
       refreshToken: null,
       expiresInSec: null,
       scopes: FB_SCOPES,
-      metadata: { pageId: page.id },
+      metadata: {
+        pageId: page.id,
+        availableAccounts,
+        pageTokensEnc,
+      },
     };
   },
 
@@ -122,7 +189,7 @@ export const facebookAdapter: PlatformAdapter = {
         status: "failed",
         remotePostId: null,
         remoteUrl: null,
-        errorMessage: `Facebook Reels start phase failed (${startRes.status})`,
+        errorMessage: await describeApiError("Facebook Reels start phase failed", startRes),
       };
     }
     const started = (await startRes.json()) as {
@@ -150,7 +217,7 @@ export const facebookAdapter: PlatformAdapter = {
         status: "failed",
         remotePostId: started.video_id,
         remoteUrl: null,
-        errorMessage: `Facebook Reels media ingestion failed (${uploadRes.status})`,
+        errorMessage: await describeApiError("Facebook Reels media ingestion failed", uploadRes),
       };
     }
 
@@ -170,7 +237,7 @@ export const facebookAdapter: PlatformAdapter = {
         status: "failed",
         remotePostId: started.video_id,
         remoteUrl: null,
-        errorMessage: `Facebook Reels publish finish failed (${finishRes.status})`,
+        errorMessage: await describeApiError("Facebook Reels publish finish failed", finishRes),
       };
     }
 
@@ -259,7 +326,7 @@ export const facebookAdapter: PlatformAdapter = {
       return {
         supported: true,
         errorCode: "API_ERROR",
-        errorMessage: `Facebook comment failed (${res.status})`,
+        errorMessage: await describeApiError("Facebook comment failed", res),
       };
     }
     const json = (await res.json()) as { id?: string };

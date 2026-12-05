@@ -253,4 +253,99 @@ describe("platform adapters", () => {
     const list = await demoIg.listComments(acc, done.remotePostId!);
     expect(list.some((c) => c.text === "Nice shot")).toBe(true);
   });
+
+  it("Facebook OAuth exchange identifies eligible vs read-only bound Pages", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/oauth/access_token")) {
+        return Response.json({ access_token: "meta_user_tok", expires_in: 3600 });
+      }
+      if (url.includes("/me/accounts")) {
+        return Response.json({
+          data: [
+            {
+              id: "page_readonly",
+              name: "Read Only Page",
+              access_token: "tok_ro",
+              tasks: ["ANALYZE"],
+            },
+            {
+              id: "page_creator",
+              name: "Creator Main Page",
+              access_token: "tok_creator",
+              tasks: ["CREATE_CONTENT", "MANAGE"],
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const exchanged = await facebookAdapter.exchangeCode("code_fb");
+    expect(exchanged.accountExternalId).toBe("page_creator");
+    const available = exchanged.metadata.availableAccounts as Array<{
+      id: string;
+      canPost: boolean;
+      reason?: string;
+    }>;
+    expect(available).toHaveLength(2);
+    expect(available[0]).toMatchObject({
+      id: "page_readonly",
+      canPost: false,
+    });
+    expect(available[0].reason).toContain("CREATE_CONTENT");
+    expect(available[1]).toMatchObject({
+      id: "page_creator",
+      canPost: true,
+    });
+  });
+
+  it("Instagram OAuth exchange identifies linked IG accounts vs unlinked Pages", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/oauth/access_token")) {
+        return Response.json({ access_token: "meta_long_tok", expires_in: 3600 });
+      }
+      if (url.includes("/me/accounts")) {
+        return Response.json({
+          data: [
+            {
+              id: "page_no_ig",
+              name: "Page Without IG",
+              tasks: ["CREATE_CONTENT"],
+            },
+            {
+              id: "page_with_ig",
+              name: "Studio Page",
+              tasks: ["CREATE_CONTENT"],
+              instagram_business_account: {
+                id: "ig_biz_99",
+                username: "yanu.studio",
+                name: "Yanu Studio",
+              },
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const exchanged = await instagramAdapter.exchangeCode("code_ig");
+    expect(exchanged.accountExternalId).toBe("ig_biz_99");
+    expect(exchanged.handle).toBe("@yanu.studio");
+    const available = exchanged.metadata.availableAccounts as Array<{
+      id: string;
+      canPost: boolean;
+      reason?: string;
+    }>;
+    expect(available).toHaveLength(2);
+    expect(available[0].canPost).toBe(false);
+    expect(available[0].reason).toContain("No Instagram Business or Creator");
+    expect(available[1]).toMatchObject({
+      id: "ig_biz_99",
+      canPost: true,
+    });
+  });
 });

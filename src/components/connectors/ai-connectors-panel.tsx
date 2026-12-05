@@ -113,12 +113,12 @@ export function AiConnectorsPanel() {
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Create & manage API keys */}
-        <div className="space-y-5 rounded-[16px] border border-[rgba(237,237,237,0.08)] bg-[#19191b] p-5 lg:col-span-5">
+        <div className="aero-card space-y-5 rounded-[18px] p-5 lg:col-span-5">
           <div>
-            <h2 className="text-[15px] font-medium text-[#ededed]">
+            <h2 className="text-[15px] font-medium text-[#34384a]">
               Scoped API keys
             </h2>
-            <p className="mt-0.5 text-[13px] text-[#85858b]">
+            <p className="mt-0.5 text-[13px] text-[#8c92a8]">
               Issue bearer tokens for Claude, Antigravity, or custom automation.
             </p>
           </div>
@@ -127,7 +127,7 @@ export function AiConnectorsPanel() {
             <div>
               <label
                 htmlFor="key-name"
-                className="mb-1.5 block text-[12px] text-[#a1a1a6]"
+                className="mb-1.5 block text-[12px] text-[#646a82]"
               >
                 Connector name
               </label>
@@ -136,16 +136,16 @@ export function AiConnectorsPanel() {
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="h-9 w-full rounded-[8px] border border-[rgba(237,237,237,0.08)] bg-[#232325] px-3 text-[13px] text-[#ededed]"
+                className="aero-input h-9 w-full rounded-[9px] px-3 text-[13px]"
               />
             </div>
 
             <div className="space-y-1.5">
-              <div className="text-[12px] text-[#a1a1a6]">Permissions</div>
+              <div className="text-[12px] text-[#646a82]">Permissions</div>
               {SCOPE_OPTIONS.map((opt) => (
                 <label
                   key={opt.scope}
-                  className="flex items-center justify-between rounded-[8px] border border-[rgba(237,237,237,0.06)] bg-[#141415] px-3 py-2 text-[13px] text-[#a1a1a6]"
+                  className="aero-well flex items-center justify-between rounded-[10px] px-3 py-2 text-[13px] text-[#646a82]"
                 >
                   <span>{opt.label}</span>
                   <input
@@ -158,7 +158,7 @@ export function AiConnectorsPanel() {
                           : prev.filter((s) => s !== opt.scope),
                       )
                     }
-                    className="h-4 w-4 accent-[#e57c3a]"
+                    className="h-4 w-4 accent-[#565b70]"
                   />
                 </label>
               ))}
@@ -167,7 +167,7 @@ export function AiConnectorsPanel() {
             <button
               type="submit"
               disabled={creating || scopes.length === 0}
-              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-[8px] bg-[#ededed] px-4 text-[13px] font-medium text-[#141415] hover:bg-white disabled:opacity-50"
+              className="aero-btn-primary inline-flex h-9 w-full items-center justify-center gap-2 rounded-full px-5 text-[13px] font-medium disabled:opacity-50"
             >
               <Plus className="h-4 w-4" strokeWidth={1.5} />
               <span>{creating ? "Generating" : "Generate API key"}</span>
@@ -175,13 +175,13 @@ export function AiConnectorsPanel() {
           </form>
 
           {newlyCreatedKey ? (
-            <div className="rounded-[10px] border border-[#e57c3a]/50 bg-[#141415] p-3">
-              <div className="flex items-center justify-between text-[12px] text-[#e57c3a]">
+            <div className="rounded-[12px] border border-[rgba(86,91,112,0.26)] bg-[#eef0f7] p-3">
+              <div className="flex items-center justify-between text-[12px] text-[#404457]">
                 <span>Copy your key now (shown once)</span>
                 <button
                   type="button"
                   onClick={() => copyText("new-key", newlyCreatedKey)}
-                  className="inline-flex items-center gap-1 text-[#ededed]"
+                  className="inline-flex items-center gap-1 font-medium text-[#34384a]"
                 >
                   {copiedId === "new-key" ? (
                     <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -191,30 +191,30 @@ export function AiConnectorsPanel() {
                   <span>{copiedId === "new-key" ? "Copied" : "Copy"}</span>
                 </button>
               </div>
-              <code className="mt-2 block break-all font-mono-tabular text-[12px] text-[#ededed]">
+              <code className="mt-2 block break-all font-mono-tabular text-[12px] text-[#34384a]">
                 {newlyCreatedKey}
               </code>
             </div>
           ) : null}
 
-          <div className="space-y-2 border-t border-[rgba(237,237,237,0.08)] pt-4">
-            <div className="text-[12px] text-[#85858b]">Active keys</div>
+          <div className="space-y-2 border-t border-[rgba(64,68,87,0.08)] pt-4">
+            <div className="text-[12px] text-[#8c92a8]">Active keys</div>
             {keys.length === 0 ? (
-              <p className="text-[13px] text-[#85858b]">No keys issued yet</p>
+              <p className="text-[13px] text-[#8c92a8]">No keys issued yet</p>
             ) : (
               keys.map((k) => (
                 <div
                   key={k.id}
-                  className="flex items-center justify-between rounded-[8px] border border-[rgba(237,237,237,0.06)] bg-[#141415] px-3 py-2 text-[12px]"
+                  className="aero-well flex items-center justify-between rounded-[10px] px-3 py-2 text-[12px]"
                 >
                   <div>
-                    <div className="font-medium text-[#ededed]">
+                    <div className="font-medium text-[#34384a]">
                       {k.name}{" "}
                       {k.revokedAt ? (
-                        <span className="text-[#e5484d]">(revoked)</span>
+                        <span className="text-[#d95b64]">(revoked)</span>
                       ) : null}
                     </div>
-                    <div className="font-mono-tabular text-[11px] text-[#85858b]">
+                    <div className="font-mono-tabular text-[11px] text-[#8c92a8]">
                       {k.keyPrefix}… · {k.scopes.join(", ")}
                     </div>
                   </div>
@@ -223,7 +223,7 @@ export function AiConnectorsPanel() {
                       type="button"
                       onClick={() => void handleRevoke(k.id)}
                       aria-label={`Revoke ${k.name}`}
-                      className="text-[#85858b] hover:text-[#e5484d]"
+                      className="text-[#8c92a8] hover:text-[#d95b64]"
                     >
                       <Trash2 className="h-4 w-4" strokeWidth={1.5} />
                     </button>
@@ -235,31 +235,31 @@ export function AiConnectorsPanel() {
         </div>
 
         {/* Right: MCP Config Snippets for Claude & Antigravity */}
-        <div className="space-y-5 rounded-[16px] border border-[rgba(237,237,237,0.08)] bg-[#19191b] p-5 lg:col-span-7">
+        <div className="aero-card space-y-5 rounded-[18px] p-5 lg:col-span-7">
           <div>
-            <h2 className="text-[15px] font-medium text-[#ededed]">
+            <h2 className="text-[15px] font-medium text-[#34384a]">
               MCP configuration for Claude and Antigravity
             </h2>
-            <p className="mt-0.5 text-[13px] text-[#85858b]">
+            <p className="mt-0.5 text-[13px] text-[#8c92a8]">
               Exposes{" "}
-              <code className="font-mono-tabular text-[#a1a1a6]">publish_reel</code>,{" "}
-              <code className="font-mono-tabular text-[#a1a1a6]">preview_reel</code>,{" "}
-              <code className="font-mono-tabular text-[#a1a1a6]">get_post_status</code>,{" "}
-              <code className="font-mono-tabular text-[#a1a1a6]">list_posts</code>,{" "}
-              <code className="font-mono-tabular text-[#a1a1a6]">list_comments</code>, and{" "}
-              <code className="font-mono-tabular text-[#a1a1a6]">post_comment</code>.
+              <code className="font-mono-tabular text-[#646a82]">publish_reel</code>,{" "}
+              <code className="font-mono-tabular text-[#646a82]">preview_reel</code>,{" "}
+              <code className="font-mono-tabular text-[#646a82]">get_post_status</code>,{" "}
+              <code className="font-mono-tabular text-[#646a82]">list_posts</code>,{" "}
+              <code className="font-mono-tabular text-[#646a82]">list_comments</code>, and{" "}
+              <code className="font-mono-tabular text-[#646a82]">post_comment</code>.
             </p>
           </div>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[13px] font-medium text-[#ededed]">
+              <span className="text-[13px] font-medium text-[#34384a]">
                 Streamable HTTP MCP (recommended for hosted Vercel URL)
               </span>
               <button
                 type="button"
                 onClick={() => copyText("http-mcp", httpMcpSnippet)}
-                className="inline-flex items-center gap-1 text-[12px] text-[#a1a1a6] hover:text-[#ededed]"
+                className="inline-flex items-center gap-1 text-[12px] text-[#565b70] hover:underline"
               >
                 {copiedId === "http-mcp" ? (
                   <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -269,20 +269,20 @@ export function AiConnectorsPanel() {
                 <span>{copiedId === "http-mcp" ? "Copied" : "Copy"}</span>
               </button>
             </div>
-            <pre className="overflow-x-auto rounded-[10px] border border-[rgba(237,237,237,0.08)] bg-[#141415] p-3.5 font-mono-tabular text-[12px] leading-5 text-[#a1a1a6]">
+            <pre className="aero-well overflow-x-auto rounded-[12px] p-3.5 font-mono-tabular text-[12px] leading-5 text-[#2d4156]">
               {httpMcpSnippet}
             </pre>
           </div>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[13px] font-medium text-[#ededed]">
+              <span className="text-[13px] font-medium text-[#34384a]">
                 Local stdio MCP bridge (supports uploading local MP4 files)
               </span>
               <button
                 type="button"
                 onClick={() => copyText("stdio-mcp", stdioMcpSnippet)}
-                className="inline-flex items-center gap-1 text-[12px] text-[#a1a1a6] hover:text-[#ededed]"
+                className="inline-flex items-center gap-1 text-[12px] text-[#565b70] hover:underline"
               >
                 {copiedId === "stdio-mcp" ? (
                   <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -292,7 +292,7 @@ export function AiConnectorsPanel() {
                 <span>{copiedId === "stdio-mcp" ? "Copied" : "Copy"}</span>
               </button>
             </div>
-            <pre className="overflow-x-auto rounded-[10px] border border-[rgba(237,237,237,0.08)] bg-[#141415] p-3.5 font-mono-tabular text-[12px] leading-5 text-[#a1a1a6]">
+            <pre className="aero-well overflow-x-auto rounded-[12px] p-3.5 font-mono-tabular text-[12px] leading-5 text-[#2d4156]">
               {stdioMcpSnippet}
             </pre>
           </div>

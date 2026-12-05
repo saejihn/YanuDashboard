@@ -14,12 +14,14 @@ export type AccountStatus = "connected" | "expired" | "error";
 export type PostSource = "web" | "mcp" | "api";
 export type PostStatus =
   | "draft"
+  | "scheduled"
   | "publishing"
   | "published"
   | "partial_failure"
   | "failed";
 export type TargetStatus =
   | "pending"
+  | "scheduled"
   | "uploading"
   | "processing"
   | "published"
@@ -93,6 +95,7 @@ export interface PostTargetRecord {
   remoteUrl: string | null;
   status: TargetStatus;
   errorMessage: string | null;
+  scheduledAt: Date | null;
   publishedAt: Date | null;
   updatedAt: Date;
 }
@@ -132,6 +135,7 @@ export interface CreatePostTargetInput {
   remotePostId: string | null;
   remoteUrl: string | null;
   errorMessage: string | null;
+  scheduledAt?: Date | null;
 }
 
 export interface UpdatePostTargetPatch {
@@ -139,6 +143,7 @@ export interface UpdatePostTargetPatch {
   remotePostId?: string | null;
   remoteUrl?: string | null;
   errorMessage?: string | null;
+  scheduledAt?: Date | null;
   publishedAt?: Date | null;
 }
 
@@ -183,6 +188,7 @@ export interface YanuStore {
     targetId: string,
     patch: UpdatePostTargetPatch,
   ): Promise<PostTargetRecord | null>;
+  listDueScheduledTargets(now?: Date): Promise<PostTargetRecord[]>;
 
   createApiKey(input: CreateApiKeyInput): Promise<ApiKeyRecord>;
   listApiKeys(): Promise<ApiKeyRecord[]>;

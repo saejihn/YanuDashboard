@@ -3,6 +3,7 @@ export interface AppEnv {
   ownerPassword: string;
   sessionSecret: string;
   tokenEncryptionKey: string;
+  cronSecret: string;
   demoMode: boolean;
   databaseUrl: string;
   s3: {
@@ -45,6 +46,7 @@ export function getEnv(): AppEnv {
       process.env.SESSION_SECRET?.trim() || DEFAULT_DEV_SESSION_SECRET,
     tokenEncryptionKey:
       process.env.TOKEN_ENCRYPTION_KEY?.trim() || DEFAULT_DEV_ENCRYPTION_KEY,
+    cronSecret: process.env.CRON_SECRET?.trim() ?? "",
     demoMode,
     databaseUrl,
     s3: {

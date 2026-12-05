@@ -16,6 +16,17 @@ export interface PlatformCapabilities {
   commentNote?: string;
 }
 
+export interface BoundAccountOption {
+  id: string;
+  displayName: string;
+  handle: string;
+  avatarUrl: string | null;
+  linkedPageId?: string;
+  linkedPageName?: string;
+  canPost: boolean;
+  reason?: string;
+}
+
 export interface OAuthExchangeResult {
   accountExternalId: string;
   displayName: string;

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
+  CalendarClock,
   ExternalLink,
   Loader2,
   MessageSquare,
@@ -17,6 +18,7 @@ interface PostTargetView {
   remoteUrl: string | null;
   status: string;
   errorMessage: string | null;
+  scheduledAt?: string | null;
 }
 
 interface StudioPostView {
@@ -85,6 +87,27 @@ export function PostsWorkspace() {
   const [commentPlatforms, setCommentPlatforms] = useState<Platform[]>([]);
   const [postingComment, setPostingComment] = useState(false);
   const [commentFeedback, setCommentFeedback] = useState<string | null>(null);
+  const [publishingTarget, setPublishingTarget] = useState<string | null>(null);
+
+  async function handlePublishNow(postId: string, platform: Platform) {
+    setPublishingTarget(`${postId}:${platform}`);
+    try {
+      const res = await fetch(`/api/v1/posts/${postId}/retry`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ platform }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { post?: StudioPostView };
+        if (data.post) {
+          setSelected({ kind: "studio", post: data.post });
+        }
+        await loadPosts();
+      }
+    } finally {
+      setPublishingTarget(null);
+    }
+  }
 
   const loadPosts = useCallback(async () => {
     setLoading(true);
@@ -214,19 +237,19 @@ export function PostsWorkspace() {
       {/* Left: Unified post list */}
       <div className="space-y-4 lg:col-span-5">
         <div className="flex items-center justify-between">
-          <label className="flex items-center gap-2 text-[13px] text-[#a1a1a6]">
+          <label className="flex items-center gap-2 text-[13px] text-[#646a82]">
             <input
               type="checkbox"
               checked={includeRemote}
               onChange={(e) => setIncludeRemote(e.target.checked)}
-              className="h-4 w-4 accent-[#e57c3a]"
+              className="h-4 w-4 accent-[#565b70]"
             />
             <span>Include live platform posts</span>
           </label>
           <button
             type="button"
             onClick={() => void loadPosts()}
-            className="flex h-8 items-center gap-1.5 rounded-[8px] border border-[rgba(237,237,237,0.08)] bg-[#19191b] px-3 text-[12px] text-[#a1a1a6] hover:text-[#ededed]"
+            className="aero-btn-secondary flex h-8 items-center gap-1.5 rounded-[9px] px-3 text-[12px] text-[#646a82]"
           >
             <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
             <span>Refresh</span>
@@ -234,7 +257,7 @@ export function PostsWorkspace() {
         </div>
 
         {loading ? (
-          <div className="flex h-40 items-center justify-center rounded-[14px] border border-[rgba(237,237,237,0.08)] bg-[#19191b] text-[13px] text-[#85858b]">
+          <div className="aero-card flex h-40 items-center justify-center rounded-[16px] text-[13px] text-[#8c92a8]">
             Loading posts
           </div>
         ) : (
@@ -247,22 +270,22 @@ export function PostsWorkspace() {
                   key={post.id}
                   type="button"
                   onClick={() => setSelected({ kind: "studio", post })}
-                  className={`w-full rounded-[12px] border p-4 text-left transition-colors duration-150 ${
+                  className={`w-full rounded-[14px] border p-4 text-left transition-colors duration-150 ${
                     isSelected
-                      ? "border-[#e57c3a]/60 bg-[#232325]"
-                      : "border-[rgba(237,237,237,0.08)] bg-[#19191b] hover:bg-[#1e1e21]"
+                      ? "border-[rgba(86,91,112,0.26)] bg-[#eef0f7]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
+                      : "aero-card hover:bg-white/90"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="truncate text-[14px] font-medium text-[#ededed]">
+                      <div className="truncate text-[14px] font-medium text-[#34384a]">
                         {post.title || post.description || "Untitled Reel"}
                       </div>
-                      <div className="mt-1 font-mono-tabular text-[12px] text-[#85858b]">
+                      <div className="mt-1 font-mono-tabular text-[12px] text-[#8c92a8]">
                         {formatDate(post.createdAt)} · {post.source}
                       </div>
                     </div>
-                    <span className="shrink-0 font-mono-tabular text-[11px] text-[#a1a1a6]">
+                    <span className="shrink-0 font-mono-tabular text-[11px] text-[#646a82]">
                       {post.status.replace("_", " ")}
                     </span>
                   </div>
@@ -270,20 +293,27 @@ export function PostsWorkspace() {
                     {post.targets.map((t) => (
                       <span
                         key={t.id}
-                        className="inline-flex items-center gap-1.5 rounded-[6px] border border-[rgba(237,237,237,0.08)] bg-[#141415] px-2 py-0.5 text-[11px] text-[#a1a1a6]"
+                        className="inline-flex items-center gap-1.5 rounded-[7px] border border-[rgba(64,68,87,0.1)] bg-white/80 px-2 py-0.5 text-[11px] text-[#646a82]"
                       >
                         <span
                           className={`h-1.5 w-1.5 rounded-full ${
                             t.status === "published"
-                              ? "bg-[#4cc38a]"
-                              : t.status === "inbox_draft"
-                                ? "bg-[#e5a93a]"
-                                : t.status === "failed"
-                                  ? "bg-[#e5484d]"
-                                  : "bg-[#e57c3a]"
+                              ? "bg-[#38a87e]"
+                              : t.status === "scheduled"
+                                ? "bg-[#565b70]"
+                                : t.status === "inbox_draft"
+                                  ? "bg-[#cf8a36]"
+                                  : t.status === "failed"
+                                    ? "bg-[#d95b64]"
+                                    : "bg-[#565b70]"
                           }`}
                         />
                         <span>{PLATFORM_LABELS[t.platform]}</span>
+                        {t.status === "scheduled" && t.scheduledAt ? (
+                          <span className="font-mono-tabular text-[#8c92a8]">
+                            · {formatDate(t.scheduledAt)}
+                          </span>
+                        ) : null}
                       </span>
                     ))}
                   </div>
@@ -293,7 +323,7 @@ export function PostsWorkspace() {
 
             {remotePosts.length > 0 ? (
               <div className="pt-2">
-                <div className="mb-2 text-[12px] text-[#85858b]">
+                <div className="mb-2 text-[12px] text-[#8c92a8]">
                   Fetched from connected channels
                 </div>
                 <div className="space-y-2">
@@ -307,21 +337,21 @@ export function PostsWorkspace() {
                         key={`${rp.platform}:${rp.remotePostId}`}
                         type="button"
                         onClick={() => setSelected({ kind: "remote", post: rp })}
-                        className={`w-full rounded-[12px] border p-3.5 text-left transition-colors duration-150 ${
+                        className={`w-full rounded-[14px] border p-3.5 text-left transition-colors duration-150 ${
                           isSelected
-                            ? "border-[#e57c3a]/60 bg-[#232325]"
-                            : "border-[rgba(237,237,237,0.08)] bg-[#19191b] hover:bg-[#1e1e21]"
+                            ? "border-[rgba(86,91,112,0.26)] bg-[#eef0f7]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
+                            : "aero-card hover:bg-white/90"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-[13px] font-medium text-[#ededed]">
+                          <span className="truncate text-[13px] font-medium text-[#34384a]">
                             {rp.title}
                           </span>
-                          <span className="shrink-0 font-mono-tabular text-[11px] text-[#85858b]">
+                          <span className="shrink-0 font-mono-tabular text-[11px] text-[#8c92a8]">
                             {PLATFORM_LABELS[rp.platform]}
                           </span>
                         </div>
-                        <div className="mt-1 font-mono-tabular text-[11px] text-[#85858b]">
+                        <div className="mt-1 font-mono-tabular text-[11px] text-[#8c92a8]">
                           {formatDate(rp.publishedAt)}
                         </div>
                       </button>
@@ -335,11 +365,11 @@ export function PostsWorkspace() {
       </div>
 
       {/* Right: Comments inspector & composer */}
-      <div className="rounded-[16px] border border-[rgba(237,237,237,0.08)] bg-[#19191b] p-5 lg:col-span-7">
+      <div className="aero-card rounded-[18px] p-5 lg:col-span-7">
         {selected ? (
           <div className="flex h-full flex-col">
-            <div className="border-b border-[rgba(237,237,237,0.08)] pb-4">
-              <h2 className="text-[16px] font-medium text-[#ededed]">
+            <div className="border-b border-[rgba(64,68,87,0.08)] pb-4">
+              <h2 className="text-[16px] font-medium text-[#34384a]">
                 {selected.kind === "studio"
                   ? selected.post.title || selected.post.description
                   : selected.post.title}
@@ -353,11 +383,36 @@ export function PostsWorkspace() {
                         href={t.remoteUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[#a1a1a6] hover:text-[#ededed]"
+                        className="inline-flex items-center gap-1 text-[#565b70] hover:underline"
                       >
                         <span>{PLATFORM_LABELS[t.platform]}</span>
                         <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
                       </a>
+                    ) : t.status === "scheduled" ? (
+                      <span
+                        key={t.id}
+                        className="inline-flex items-center gap-1.5 rounded-[7px] border border-[rgba(86,91,112,0.16)] bg-[#e6eaf4] px-2.5 py-0.5 text-[11px] text-[#404457]"
+                      >
+                        <CalendarClock className="h-3 w-3" strokeWidth={1.5} />
+                        <span>
+                          {PLATFORM_LABELS[t.platform]} ·{" "}
+                          {t.scheduledAt ? formatDate(t.scheduledAt) : "scheduled"}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={
+                            publishingTarget === `${selected.post.id}:${t.platform}`
+                          }
+                          onClick={() =>
+                            void handlePublishNow(selected.post.id, t.platform)
+                          }
+                          className="ml-1 font-medium text-[#34384a] hover:underline disabled:opacity-50"
+                        >
+                          {publishingTarget === `${selected.post.id}:${t.platform}`
+                            ? "Publishing"
+                            : "Publish now"}
+                        </button>
+                      </span>
                     ) : null,
                   )
                 ) : (
@@ -365,7 +420,7 @@ export function PostsWorkspace() {
                     href={selected.post.remoteUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[#a1a1a6] hover:text-[#ededed]"
+                    className="inline-flex items-center gap-1 text-[#565b70] hover:underline"
                   >
                     <span>Open on {PLATFORM_LABELS[selected.post.platform]}</span>
                     <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
@@ -378,7 +433,7 @@ export function PostsWorkspace() {
             {Object.entries(commentNotes).map(([plat, note]) => (
               <div
                 key={plat}
-                className="mt-4 rounded-[8px] border border-[#e5a93a]/30 bg-[#141415] px-3 py-2 text-[12px] text-[#e5a93a]"
+                className="mt-4 rounded-[10px] border border-[#efd2a8] bg-[#fef7eb] px-3 py-2 text-[12px] text-[#9e621f]"
               >
                 {PLATFORM_LABELS[plat as Platform]}: {note}
               </div>
@@ -387,12 +442,12 @@ export function PostsWorkspace() {
             {/* Comments list */}
             <div className="my-4 flex-1 space-y-2.5 overflow-y-auto">
               {loadingComments ? (
-                <div className="flex h-32 items-center justify-center text-[13px] text-[#85858b]">
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" strokeWidth={1.5} />
+                <div className="flex h-32 items-center justify-center text-[13px] text-[#8c92a8]">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#565b70]" strokeWidth={1.5} />
                   Loading comments
                 </div>
               ) : comments.length === 0 ? (
-                <div className="flex h-32 flex-col items-center justify-center text-[13px] text-[#85858b]">
+                <div className="flex h-32 flex-col items-center justify-center text-[13px] text-[#8c92a8]">
                   <MessageSquare className="mb-2 h-4 w-4" strokeWidth={1.5} />
                   <span>No comments yet on this post</span>
                 </div>
@@ -400,17 +455,17 @@ export function PostsWorkspace() {
                 comments.map((c) => (
                   <div
                     key={`${c.platform}:${c.id}`}
-                    className="rounded-[10px] border border-[rgba(237,237,237,0.06)] bg-[#141415] px-3.5 py-2.5"
+                    className="aero-well rounded-[12px] px-3.5 py-2.5"
                   >
                     <div className="flex items-center justify-between text-[12px]">
-                      <span className="font-medium text-[#ededed]">
+                      <span className="font-medium text-[#34384a]">
                         {c.authorName}
                       </span>
-                      <span className="font-mono-tabular text-[#85858b]">
+                      <span className="font-mono-tabular text-[#8c92a8]">
                         {PLATFORM_LABELS[c.platform]} · {formatDate(c.publishedAt)}
                       </span>
                     </div>
-                    <p className="mt-1 text-[13px] leading-5 text-[#a1a1a6]">
+                    <p className="mt-1 text-[13px] leading-5 text-[#646a82]">
                       {c.text}
                     </p>
                   </div>
@@ -421,11 +476,11 @@ export function PostsWorkspace() {
             {/* Comment composer */}
             <form
               onSubmit={handlePostComment}
-              className="space-y-3 border-t border-[rgba(237,237,237,0.08)] pt-4"
+              className="space-y-3 border-t border-[rgba(64,68,87,0.08)] pt-4"
             >
               {selected.kind === "studio" ? (
                 <div className="flex flex-wrap items-center gap-2 text-[12px]">
-                  <span className="text-[#85858b]">Post comment to:</span>
+                  <span className="text-[#8c92a8]">Post comment to:</span>
                   {selected.post.targets
                     .filter((t) => t.remotePostId)
                     .map((t) => {
@@ -443,12 +498,12 @@ export function PostsWorkspace() {
                                 : [...prev, t.platform],
                             )
                           }
-                          className={`rounded-[6px] border px-2.5 py-1 transition-colors duration-150 ${
+                          className={`rounded-[7px] border px-2.5 py-1 transition-colors duration-150 ${
                             isTikTok
-                              ? "cursor-not-allowed border-[rgba(237,237,237,0.06)] text-[#85858b]/60"
+                              ? "cursor-not-allowed border-[rgba(138,173,204,0.2)] text-[#9ab0c4]"
                               : active
-                                ? "border-[#e57c3a]/60 bg-[#232325] text-[#ededed]"
-                                : "border-[rgba(237,237,237,0.08)] text-[#a1a1a6]"
+                                ? "border-[rgba(86,91,112,0.26)] bg-[#e6eaf4] font-medium text-[#404457]"
+                                : "border-[rgba(64,68,87,0.1)] bg-white/70 text-[#646a82]"
                           }`}
                         >
                           {PLATFORM_LABELS[t.platform]}
@@ -465,7 +520,7 @@ export function PostsWorkspace() {
                   value={commentText}
                   onChange={(e) => setCommentText(e.target.value)}
                   placeholder="Write a comment or pinned reply"
-                  className="h-10 flex-1 rounded-[8px] border border-[rgba(237,237,237,0.08)] bg-[#232325] px-3 text-[13px] text-[#ededed] placeholder-[#85858b]"
+                  className="aero-input h-10 flex-1 rounded-[10px] px-3 text-[13px]"
                 />
                 <button
                   type="submit"
@@ -474,7 +529,7 @@ export function PostsWorkspace() {
                     !commentText.trim() ||
                     commentPlatforms.length === 0
                   }
-                  className="inline-flex h-10 items-center gap-2 rounded-[8px] bg-[#ededed] px-4 text-[13px] font-medium text-[#141415] transition-colors duration-150 hover:bg-white disabled:opacity-50"
+                  className="aero-btn-primary inline-flex h-10 items-center gap-2 rounded-full px-5 text-[13px] font-medium disabled:opacity-50"
                 >
                   <Send className="h-3.5 w-3.5" strokeWidth={1.5} />
                   <span>{postingComment ? "Sending" : "Comment"}</span>
@@ -482,12 +537,12 @@ export function PostsWorkspace() {
               </div>
 
               {commentFeedback ? (
-                <p className="text-[12px] text-[#a1a1a6]">{commentFeedback}</p>
+                <p className="text-[12px] text-[#646a82]">{commentFeedback}</p>
               ) : null}
             </form>
           </div>
         ) : (
-          <div className="flex h-64 items-center justify-center text-[13px] text-[#85858b]">
+          <div className="flex h-64 items-center justify-center text-[13px] text-[#8c92a8]">
             Select a Reel to inspect and post comments
           </div>
         )}

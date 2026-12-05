@@ -1,8 +1,10 @@
 import { decryptToken } from "@/lib/crypto";
 import { getEnv } from "@/lib/env";
+import { describeApiError } from "./http";
 import type { MediaAssetRecord, PlatformAccountRecord } from "@/lib/store/types";
 import type { FormattedPlatformPost } from "./formatter";
 import type {
+  BoundAccountOption,
   OAuthExchangeResult,
   PlatformAdapter,
   PlatformComment,
@@ -11,13 +13,14 @@ import type {
   RemotePost,
 } from "./types";
 
-const GRAPH_BASE = "https://graph.facebook.com/v21.0";
+const GRAPH_BASE = "https://graph.facebook.com/v23.0";
 const META_IG_SCOPES = [
   "instagram_basic",
   "instagram_content_publish",
   "instagram_manage_comments",
   "pages_show_list",
   "pages_read_engagement",
+  "business_management", // Pages owned through a Business portfolio
 ];
 
 function getRedirectUri(): string {
@@ -50,7 +53,7 @@ export const instagramAdapter: PlatformAdapter = {
       response_type: "code",
       state,
     });
-    return `https://www.facebook.com/v21.0/dialog/oauth?${params.toString()}`;
+    return `https://www.facebook.com/v23.0/dialog/oauth?${params.toString()}`;
   },
 
   async exchangeCode(code: string): Promise<OAuthExchangeResult> {
@@ -65,7 +68,13 @@ export const instagramAdapter: PlatformAdapter = {
         }).toString(),
     );
     if (!tokenRes.ok) {
-      throw new Error(`Meta token exchange failed (${tokenRes.status})`);
+      const errBody = (await tokenRes.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      const detail = errBody.error?.message || "";
+      throw new Error(
+        `Meta token exchange failed (${tokenRes.status})${detail ? `: ${detail}` : ""}`,
+      );
     }
     const shortToken = (await tokenRes.json()) as {
       access_token: string;
@@ -87,15 +96,16 @@ export const instagramAdapter: PlatformAdapter = {
       : shortToken;
 
     const pagesRes = await fetch(
-      `${GRAPH_BASE}/me/accounts?fields=id,name,instagram_business_account{id,username,name,profile_picture_url}&access_token=${encodeURIComponent(tokenJson.access_token)}`,
+      `${GRAPH_BASE}/me/accounts?fields=id,name,tasks,instagram_business_account{id,username,name,profile_picture_url}&limit=100&access_token=${encodeURIComponent(tokenJson.access_token)}`,
     );
     if (!pagesRes.ok) {
-      throw new Error(`Failed to list Facebook Pages for Instagram (${pagesRes.status})`);
+      throw new Error(await describeApiError("Failed to list Facebook Pages for Instagram", pagesRes));
     }
     const pagesJson = (await pagesRes.json()) as {
       data?: Array<{
         id: string;
         name: string;
+        tasks?: string[];
         instagram_business_account?: {
           id: string;
           username?: string;
@@ -105,24 +115,67 @@ export const instagramAdapter: PlatformAdapter = {
       }>;
     };
 
-    const pageWithIg = pagesJson.data?.find((p) => p.instagram_business_account);
-    const ig = pageWithIg?.instagram_business_account;
-    if (!ig) {
+    const pages = pagesJson.data ?? [];
+    const availableAccounts: BoundAccountOption[] = pages.map((p) => {
+      const ig = p.instagram_business_account;
+      const hasTask =
+        !p.tasks ||
+        p.tasks.includes("CREATE_CONTENT") ||
+        p.tasks.includes("MANAGE");
+
+      if (!ig) {
+        return {
+          id: `unlinked_page_${p.id}`,
+          displayName: p.name,
+          handle: "No Instagram linked",
+          avatarUrl: null,
+          linkedPageId: p.id,
+          linkedPageName: p.name,
+          canPost: false,
+          reason:
+            "No Instagram Business or Creator account is linked to this Facebook Page.",
+        };
+      }
+
+      return {
+        id: ig.id,
+        displayName: ig.name ?? ig.username ?? "Instagram Account",
+        handle: ig.username ? `@${ig.username}` : ig.id,
+        avatarUrl: ig.profile_picture_url ?? null,
+        linkedPageId: p.id,
+        linkedPageName: p.name,
+        canPost: hasTask,
+        reason: hasTask
+          ? undefined
+          : "Linked Facebook Page is missing CREATE_CONTENT permission.",
+      };
+    });
+
+    const eligible = availableAccounts.find((a) => a.canPost);
+    const firstWithIg = availableAccounts.find(
+      (a) => !a.id.startsWith("unlinked_page_"),
+    );
+    const chosen = eligible ?? firstWithIg;
+    if (!chosen) {
       throw new Error(
         "No Instagram Business or Creator account linked to a Facebook Page was found.",
       );
     }
 
     return {
-      accountExternalId: ig.id,
-      displayName: ig.name ?? ig.username ?? "Instagram Account",
-      handle: ig.username ? `@${ig.username}` : ig.id,
-      avatarUrl: ig.profile_picture_url ?? null,
+      accountExternalId: chosen.id,
+      displayName: chosen.displayName,
+      handle: chosen.handle,
+      avatarUrl: chosen.avatarUrl,
       accessToken: tokenJson.access_token,
       refreshToken: null,
       expiresInSec: tokenJson.expires_in ?? 60 * 60 * 24 * 60,
       scopes: META_IG_SCOPES,
-      metadata: { igUserId: ig.id, linkedPageId: pageWithIg!.id },
+      metadata: {
+        igUserId: chosen.id,
+        linkedPageId: chosen.linkedPageId,
+        availableAccounts,
+      },
     };
   },
 
@@ -152,7 +205,7 @@ export const instagramAdapter: PlatformAdapter = {
         status: "failed",
         remotePostId: null,
         remoteUrl: null,
-        errorMessage: `Instagram container creation failed (${createRes.status})`,
+        errorMessage: await describeApiError("Instagram container creation failed", createRes),
       };
     }
     const created = (await createRes.json()) as { id?: string };
@@ -191,7 +244,7 @@ export const instagramAdapter: PlatformAdapter = {
         status: "failed",
         remotePostId: remoteContainerId,
         remoteUrl: null,
-        errorMessage: `Instagram status check failed (${statusRes.status})`,
+        errorMessage: await describeApiError("Instagram status check failed", statusRes),
       };
     }
     const statusJson = (await statusRes.json()) as {
@@ -229,7 +282,7 @@ export const instagramAdapter: PlatformAdapter = {
         status: "failed",
         remotePostId: remoteContainerId,
         remoteUrl: null,
-        errorMessage: `Instagram media_publish failed (${pubRes.status})`,
+        errorMessage: await describeApiError("Instagram media_publish failed", pubRes),
       };
     }
     const published = (await pubRes.json()) as { id?: string };
@@ -339,7 +392,7 @@ export const instagramAdapter: PlatformAdapter = {
       return {
         supported: true,
         errorCode: "API_ERROR",
-        errorMessage: `Instagram comment failed (${res.status})`,
+        errorMessage: await describeApiError("Instagram comment failed", res),
       };
     }
     const json = (await res.json()) as { id?: string };

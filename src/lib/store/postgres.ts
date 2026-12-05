@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   apiKeys,
@@ -75,6 +75,7 @@ function mapTarget(row: typeof postTargets.$inferSelect): PostTargetRecord {
     remoteUrl: row.remoteUrl,
     status: row.status as TargetStatus,
     errorMessage: row.errorMessage,
+    scheduledAt: row.scheduledAt,
     publishedAt: row.publishedAt,
     updatedAt: row.updatedAt,
   };
@@ -246,6 +247,7 @@ export class PostgresStore implements YanuStore {
                 remoteUrl: t.remoteUrl,
                 status: t.status,
                 errorMessage: t.errorMessage,
+                scheduledAt: t.scheduledAt ?? null,
               })),
             )
             .returning()
@@ -358,6 +360,9 @@ export class PostgresStore implements YanuStore {
         ...(patch.errorMessage !== undefined
           ? { errorMessage: patch.errorMessage }
           : {}),
+        ...(patch.scheduledAt !== undefined
+          ? { scheduledAt: patch.scheduledAt }
+          : {}),
         ...(patch.publishedAt !== undefined
           ? { publishedAt: patch.publishedAt }
           : {}),
@@ -366,6 +371,21 @@ export class PostgresStore implements YanuStore {
       .where(eq(postTargets.id, targetId))
       .returning();
     return updated ? mapTarget(updated) : null;
+  }
+
+  async listDueScheduledTargets(now = new Date()): Promise<PostTargetRecord[]> {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(postTargets)
+      .where(
+        and(
+          eq(postTargets.status, "scheduled"),
+          isNotNull(postTargets.scheduledAt),
+          lte(postTargets.scheduledAt, now),
+        ),
+      );
+    return rows.map(mapTarget);
   }
 
   async createApiKey(input: CreateApiKeyInput): Promise<ApiKeyRecord> {

@@ -72,4 +72,24 @@ describe("hashtag normalization and platform formatter", () => {
     expect(all.facebook.caption).toContain("Short FB caption");
     expect(all.youtube.caption).not.toContain("#Shorts");
   });
+
+  it("supports separate per-platform hashtags and warns when YouTube exceeds 15 tags", () => {
+    const sixteenTags = Array.from({ length: 16 }, (_, i) => `yt${i + 1}`);
+    const all = formatAllPlatforms(["youtube", "instagram", "facebook"], {
+      title: "Lighting Setup",
+      description: "Clean dark wall setup",
+      hashtags: ["fallback"],
+      overrides: {
+        youtube: { hashtags: sixteenTags, appendShortsTag: false },
+        instagram: { hashtags: ["reels", "creator"] },
+        facebook: { hashtags: ["fbreels"] },
+      },
+    });
+
+    expect(all.youtube.hashtags).toHaveLength(16);
+    expect(all.youtube.warnings.some((w) => w.includes("more than 15"))).toBe(true);
+    expect(all.instagram.hashtags).toEqual(["reels", "creator"]);
+    expect(all.facebook.hashtags).toEqual(["fbreels"]);
+    expect(all.facebook.caption).not.toContain("#fallback");
+  });
 });

@@ -1,4 +1,7 @@
-import { getPlatformAdapter } from "@/lib/platforms";
+import {
+  getPlatformAdapter,
+  isEffectiveAccountForPlatform,
+} from "@/lib/platforms";
 import type {
   PlatformComment,
   PostCommentResult,
@@ -18,7 +21,9 @@ export async function listUnifiedPosts(includeRemote = true): Promise<{
     return { posts, remotePosts: [] };
   }
 
-  const accounts = await store.listPlatformAccounts();
+  const accounts = (await store.listPlatformAccounts()).filter(
+    isEffectiveAccountForPlatform,
+  );
   const knownRemoteIds = new Set(
     posts.flatMap((p) =>
       p.targets
@@ -59,7 +64,9 @@ export async function listCommentsForTarget(query: {
   notes: Partial<Record<Platform, string>>;
 }> {
   const store = getStore();
-  const accounts = await store.listPlatformAccounts();
+  const accounts = (await store.listPlatformAccounts()).filter(
+    isEffectiveAccountForPlatform,
+  );
   const accountByPlatform = new Map(accounts.map((a) => [a.platform, a]));
   const notes: Partial<Record<Platform, string>> = {};
 
@@ -132,7 +139,9 @@ export async function postCommentForTarget(input: {
   }
 
   const store = getStore();
-  const accounts = await store.listPlatformAccounts();
+  const accounts = (await store.listPlatformAccounts()).filter(
+    isEffectiveAccountForPlatform,
+  );
   const accountByPlatform = new Map(accounts.map((a) => [a.platform, a]));
 
   const destinations: Array<{ platform: Platform; remotePostId: string }> = [];

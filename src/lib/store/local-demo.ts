@@ -96,7 +96,42 @@ function buildSeedState(): SerializedStore {
           "instagram_content_publish",
           "instagram_manage_comments",
         ],
-        metadata: { igUserId: "ig_demo_17841400", mode: "demo" },
+        metadata: {
+          igUserId: "ig_demo_17841400",
+          linkedPageId: "fb_demo_page_9021",
+          mode: "demo",
+          availableAccounts: [
+            {
+              id: "ig_demo_17841400",
+              displayName: "Yanu Studio",
+              handle: "@yanu.studio",
+              avatarUrl: null,
+              linkedPageId: "fb_demo_page_9021",
+              linkedPageName: "Yanu Studio Page",
+              canPost: true,
+            },
+            {
+              id: "ig_demo_17841499",
+              displayName: "Yanu Behind The Scenes",
+              handle: "@yanu.bts",
+              avatarUrl: null,
+              linkedPageId: "fb_demo_page_9022",
+              linkedPageName: "Yanu BTS Page",
+              canPost: true,
+            },
+            {
+              id: "unlinked_page_fb_demo_page_9023",
+              displayName: "Personal Archive Page",
+              handle: "No Instagram linked",
+              avatarUrl: null,
+              linkedPageId: "fb_demo_page_9023",
+              linkedPageName: "Personal Archive Page",
+              canPost: false,
+              reason:
+                "No Instagram Business or Creator account is linked to this Facebook Page.",
+            },
+          ],
+        },
         status: "connected",
         createdAt: oneHourAgo,
         updatedAt: oneHourAgo,
@@ -116,7 +151,41 @@ function buildSeedState(): SerializedStore {
           "pages_read_engagement",
           "pages_manage_posts",
         ],
-        metadata: { pageId: "fb_demo_page_9021", mode: "demo" },
+        metadata: {
+          pageId: "fb_demo_page_9021",
+          mode: "demo",
+          availableAccounts: [
+            {
+              id: "fb_demo_page_9021",
+              displayName: "Yanu Studio",
+              handle: "YanuStudioPage",
+              avatarUrl: null,
+              linkedPageId: "fb_demo_page_9021",
+              linkedPageName: "Yanu Studio",
+              canPost: true,
+            },
+            {
+              id: "fb_demo_page_9022",
+              displayName: "Yanu BTS Page",
+              handle: "YanuBTS",
+              avatarUrl: null,
+              linkedPageId: "fb_demo_page_9022",
+              linkedPageName: "Yanu BTS Page",
+              canPost: true,
+            },
+            {
+              id: "fb_demo_page_9023",
+              displayName: "Read-Only Client Page",
+              handle: "ReadOnlyClient",
+              avatarUrl: null,
+              linkedPageId: "fb_demo_page_9023",
+              linkedPageName: "Read-Only Client Page",
+              canPost: false,
+              reason:
+                "Your Meta role on this Page is missing CREATE_CONTENT permission.",
+            },
+          ],
+        },
         status: "connected",
         createdAt: oneHourAgo,
         updatedAt: oneHourAgo,
@@ -179,6 +248,7 @@ function buildSeedState(): SerializedStore {
         remoteUrl: "https://youtube.com/shorts/yt_demo_vid_101",
         status: "published",
         errorMessage: null,
+        scheduledAt: null,
         publishedAt: oneHourAgo,
         updatedAt: oneHourAgo,
       },
@@ -191,6 +261,7 @@ function buildSeedState(): SerializedStore {
         remoteUrl: "https://www.instagram.com/reel/ig_demo_reel_202/",
         status: "published",
         errorMessage: null,
+        scheduledAt: null,
         publishedAt: oneHourAgo,
         updatedAt: oneHourAgo,
       },
@@ -203,6 +274,7 @@ function buildSeedState(): SerializedStore {
         remoteUrl: "https://www.facebook.com/reel/fb_demo_reel_303",
         status: "published",
         errorMessage: null,
+        scheduledAt: null,
         publishedAt: oneHourAgo,
         updatedAt: oneHourAgo,
       },
@@ -345,6 +417,7 @@ export class LocalDemoStore implements YanuStore {
       remoteUrl: t.remoteUrl,
       status: t.status,
       errorMessage: t.errorMessage,
+      scheduledAt: t.scheduledAt ?? null,
       publishedAt: null,
       updatedAt: now,
     }));
@@ -399,10 +472,22 @@ export class LocalDemoStore implements YanuStore {
     if (patch.remoteUrl !== undefined) target.remoteUrl = patch.remoteUrl;
     if (patch.errorMessage !== undefined)
       target.errorMessage = patch.errorMessage;
+    if (patch.scheduledAt !== undefined) target.scheduledAt = patch.scheduledAt;
     if (patch.publishedAt !== undefined) target.publishedAt = patch.publishedAt;
     target.updatedAt = new Date();
     this.writeState(state);
     return target;
+  }
+
+  async listDueScheduledTargets(now = new Date()): Promise<PostTargetRecord[]> {
+    const state = this.readState();
+    const nowMs = now.getTime();
+    return state.targets.filter(
+      (t) =>
+        t.status === "scheduled" &&
+        t.scheduledAt != null &&
+        t.scheduledAt.getTime() <= nowMs,
+    );
   }
 
   async createApiKey(input: CreateApiKeyInput): Promise<ApiKeyRecord> {

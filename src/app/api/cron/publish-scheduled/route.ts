@@ -1,0 +1,36 @@
+import { NextResponse } from "next/server";
+import { authorizeRequest } from "@/lib/api-guard";
+import { getEnv } from "@/lib/env";
+import { processDueScheduledTargets } from "@/lib/services/publish";
+
+async function isAuthorizedCronRequest(req: Request): Promise<boolean> {
+  const { cronSecret } = getEnv();
+  const authHeader = req.headers.get("authorization") ?? "";
+  if (cronSecret && authHeader === `Bearer ${cronSecret}`) {
+    return true;
+  }
+  const auth = await authorizeRequest(req, "posts:write");
+  return auth.ok;
+}
+
+async function handleDispatch(req: Request) {
+  const allowed = await isAuthorizedCronRequest(req);
+  if (!allowed) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const result = await processDueScheduledTargets();
+  return NextResponse.json({
+    ok: true,
+    ...result,
+    checkedAt: new Date().toISOString(),
+  });
+}
+
+export async function GET(req: Request) {
+  return handleDispatch(req);
+}
+
+export async function POST(req: Request) {
+  return handleDispatch(req);
+}

@@ -3,6 +3,7 @@
 import {
   AlertTriangle,
   Bookmark,
+  CalendarClock,
   Heart,
   MessageCircle,
   MoreHorizontal,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import type { FormattedPlatformPost } from "@/lib/platforms/formatter";
 import type { Platform } from "@/lib/store/types";
+import { formatScheduledLabel } from "@/lib/ui/composer-helpers";
 
 interface PreviewPlatformMeta {
   platform: Platform;
@@ -90,6 +92,7 @@ export function PlatformPreviewStrip({
   platforms,
   selectedPlatforms,
   formattedByPlatform,
+  scheduledByPlatform,
   showSafeZones,
   onToggleSafeZones,
 }: {
@@ -97,6 +100,7 @@ export function PlatformPreviewStrip({
   platforms: PreviewPlatformMeta[];
   selectedPlatforms: Platform[];
   formattedByPlatform: Record<Platform, FormattedPlatformPost>;
+  scheduledByPlatform?: Partial<Record<Platform, string | null>>;
   showSafeZones: boolean;
   onToggleSafeZones: () => void;
 }) {
@@ -106,10 +110,10 @@ export function PlatformPreviewStrip({
     <section className="flex flex-col">
       <div className="mb-4 flex items-center justify-between">
         <div>
-          <h2 className="text-[15px] font-medium text-[#ededed]">
+          <h2 className="text-[15px] font-medium text-[#34384a]">
             Platform previews
           </h2>
-          <p className="mt-0.5 text-[13px] text-[#85858b]">
+          <p className="mt-0.5 text-[13px] text-[#8c92a8]">
             9:16 vertical framing and caption formatting before publish
           </p>
         </div>
@@ -117,10 +121,10 @@ export function PlatformPreviewStrip({
         <button
           type="button"
           onClick={onToggleSafeZones}
-          className={`h-8 rounded-[8px] border px-3 text-[12px] transition-colors duration-150 ${
+          className={`h-8 rounded-full border px-3.5 text-[12px] transition-colors duration-150 ${
             showSafeZones
-              ? "border-[#e57c3a]/60 bg-[#232325] text-[#ededed]"
-              : "border-[rgba(237,237,237,0.08)] bg-[#19191b] text-[#a1a1a6] hover:text-[#ededed]"
+              ? "border-[#b5c4e2] bg-[#edf2fb] font-medium text-[#454b66] shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
+              : "aero-btn-secondary text-[#626880]"
           }`}
         >
           {showSafeZones ? "Safe zones on" : "Safe zones off"}
@@ -131,33 +135,41 @@ export function PlatformPreviewStrip({
         {platforms.map((meta) => {
           const formatted = formattedByPlatform[meta.platform];
           const isSelected = selectedSet.has(meta.platform);
+          const scheduledLabel = isSelected
+            ? formatScheduledLabel(scheduledByPlatform?.[meta.platform])
+            : null;
           return (
             <div
               key={meta.platform}
-              className={`flex flex-col rounded-[16px] border bg-[#19191b] p-3 transition-opacity duration-150 ${
-                isSelected
-                  ? "border-[rgba(237,237,237,0.12)] opacity-100"
-                  : "border-[rgba(237,237,237,0.06)] opacity-50"
+              className={`aero-card flex flex-col rounded-[18px] p-3.5 transition-opacity duration-150 ${
+                isSelected ? "opacity-100" : "opacity-55"
               }`}
             >
               <div className="mb-2.5 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      isSelected ? "bg-[#e57c3a]" : "bg-[#85858b]/40"
+                    className={`h-2 w-2 rounded-full ${
+                      isSelected ? "bg-[#565b70]" : "bg-[#b9c8d6]"
                     }`}
                   />
-                  <span className="text-[13px] font-medium text-[#ededed]">
+                  <span className="text-[13px] font-medium text-[#34384a]">
                     {meta.label}
                   </span>
                 </div>
-                <span className="font-mono-tabular text-[11px] text-[#85858b]">
+                <span className="font-mono-tabular text-[11px] text-[#8c92a8]">
                   {meta.tier === "optional" ? "inbox" : `${formatted.charCount}/${formatted.maxChars}`}
                 </span>
               </div>
 
-              {/* 9:16 mobile frame */}
-              <div className="relative aspect-[9/16] w-full overflow-hidden rounded-[10px] border border-[rgba(237,237,237,0.08)] bg-[#0f0f10]">
+              {scheduledLabel ? (
+                <div className="mb-2 flex items-center gap-1.5 rounded-[7px] border border-[rgba(86,91,112,0.16)] bg-[#e6eaf4] px-2.5 py-1 font-mono-tabular text-[11px] text-[#404457]">
+                  <CalendarClock className="h-3 w-3 shrink-0" strokeWidth={1.5} />
+                  <span className="truncate">Scheduled · {scheduledLabel}</span>
+                </div>
+              ) : null}
+
+              {/* 9:16 mobile frame (kept dark for crisp video contrast) */}
+              <div className="relative aspect-[9/16] w-full overflow-hidden rounded-[12px] border border-[rgba(138,173,204,0.35)] bg-[#1c1f2b]">
                 {videoUrl ? (
                   <video
                     src={videoUrl}
@@ -175,20 +187,20 @@ export function PlatformPreviewStrip({
                   />
                 ) : (
                   <div className="flex h-full w-full flex-col items-center justify-center px-4 text-center">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[rgba(237,237,237,0.1)] bg-[#19191b]">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-white/10 backdrop-blur-sm">
                       <Play
-                        className="h-4 w-4 text-[#85858b]"
+                        className="h-4 w-4 text-white/80"
                         strokeWidth={1.5}
                       />
                     </div>
-                    <p className="mt-3 text-[12px] text-[#85858b]">
+                    <p className="mt-3 text-[12px] text-white/65">
                       Attach a 9:16 Reel to preview
                     </p>
                   </div>
                 )}
 
                 {showSafeZones ? (
-                  <div className="pointer-events-none absolute inset-x-3 top-10 bottom-24 rounded-[6px] border border-dashed border-[#e57c3a]/70" />
+                  <div className="pointer-events-none absolute inset-x-3 top-10 bottom-24 rounded-[6px] border border-dashed border-[#8cccf8]/80" />
                 ) : null}
 
                 <PlatformOverlay
@@ -199,7 +211,7 @@ export function PlatformPreviewStrip({
               </div>
 
               {/* Warnings & tag count */}
-              <div className="mt-2.5 flex items-center justify-between text-[11px] text-[#85858b]">
+              <div className="mt-2.5 flex items-center justify-between text-[11px] text-[#8c92a8]">
                 <span className="font-mono-tabular">
                   {formatted.hashtags.length}{" "}
                   {formatted.hashtags.length === 1 ? "hashtag" : "hashtags"}
@@ -207,18 +219,18 @@ export function PlatformPreviewStrip({
                 {formatted.warnings.length > 0 ? (
                   <span
                     title={formatted.warnings.join(" ")}
-                    className="flex items-center gap-1 text-[#e5a93a]"
+                    className="flex items-center gap-1 text-[#b87320]"
                   >
                     <AlertTriangle className="h-3.5 w-3.5" strokeWidth={1.5} />
                     <span>{formatted.warnings.length} note</span>
                   </span>
                 ) : (
-                  <span>Ready</span>
+                  <span className="text-[#2b8a67]">Ready</span>
                 )}
               </div>
 
               {formatted.warnings.length > 0 ? (
-                <p className="mt-1.5 text-[11px] leading-4 text-[#e5a93a]">
+                <p className="mt-1.5 text-[11px] leading-4 text-[#b87320]">
                   {formatted.warnings[0]}
                 </p>
               ) : null}

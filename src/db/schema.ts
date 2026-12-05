@@ -95,6 +95,7 @@ export const postTargets = pgTable("post_targets", {
   remoteUrl: text("remote_url"),
   status: text("status").notNull().default("pending"),
   errorMessage: text("error_message"),
+  scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
   publishedAt: timestamp("published_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()

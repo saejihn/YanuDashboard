@@ -4,12 +4,17 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import {
+  Calendar,
   Clapperboard,
   KeyRound,
   Link2,
   LogOut,
   MessageSquare,
+  Moon,
+  Sun,
+  User,
 } from "lucide-react";
+import type { BoundAccountOption } from "@/lib/platforms/types";
 import type { Platform } from "@/lib/store/types";
 
 export interface PlatformSummary {
@@ -27,10 +32,13 @@ export interface PlatformSummary {
   };
   account: {
     id: string;
+    accountExternalId?: string;
     displayName: string;
     handle: string;
     status: string;
     tokenExpiresAt: string | null;
+    availableAccounts?: BoundAccountOption[];
+    blockedAccountIds?: string[];
   } | null;
 }
 
@@ -40,6 +48,14 @@ const NAV_ITEMS = [
   { href: "/connections", label: "Connections", icon: Link2 },
   { href: "/connectors", label: "AI connectors", icon: KeyRound },
 ];
+
+function formatHeaderDate(): string {
+  return new Date().toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
 
 export function StudioShell({
   title,
@@ -56,6 +72,25 @@ export function StudioShell({
   const router = useRouter();
   const [platforms, setPlatforms] = useState<PlatformSummary[]>([]);
   const [demoMode, setDemoMode] = useState(false);
+  const [todayLabel, setTodayLabel] = useState("");
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+
+  useEffect(() => {
+    setTodayLabel(formatHeaderDate());
+    const current = document.documentElement.getAttribute("data-theme");
+    setTheme(current === "dark" ? "dark" : "light");
+  }, []);
+
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.documentElement.setAttribute("data-theme", next);
+    try {
+      localStorage.setItem("yanu-theme", next);
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -78,120 +113,164 @@ export function StudioShell({
     router.refresh();
   }
 
+  const primaryHandle =
+    platforms.find((p) => p.connected && p.account?.handle)?.account?.handle ??
+    "@yanustudio";
+  const connectedCount = platforms.filter((p) => p.connected).length;
+
   return (
-    <div className="flex min-h-screen bg-[#141415] text-[#ededed]">
-      <aside className="flex w-[240px] shrink-0 flex-col border-r border-[rgba(237,237,237,0.08)] bg-[#0f0f10] px-4 py-5">
-        <div className="flex items-center justify-between px-2">
+    <div className="flex min-h-screen flex-col text-[#34384a]">
+      {/* Reference-inspired slim dark slate-indigo top utility strip */}
+      <div className="aero-topbar flex h-11 shrink-0 items-center justify-between gap-4 px-5 text-[11px] tracking-[0.06em]">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex items-center gap-2 font-medium text-white">
+            <User className="h-3.5 w-3.5 text-[#c7cde0]" strokeWidth={1.75} />
+            <span className="truncate uppercase">{primaryHandle}</span>
+          </div>
+          <span className="hidden text-[#8d94ad] sm:inline">·</span>
+          <span className="hidden truncate text-[#c7cde0] md:inline">
+            REELS STUDIO &nbsp;|&nbsp; MULTI-PLATFORM &nbsp;//&nbsp; YANUDASHBOARD 001
+          </span>
+        </div>
+
+        {/* Hairline divider + minimal indicator matching the reference */}
+        <div className="hidden flex-1 items-center gap-2 px-4 lg:flex">
+          <div className="h-px flex-1 bg-white/25" />
+          <span className="text-[9px] text-white/75">◀</span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-3">
+          <Link
+            href="/connections"
+            className="hidden items-center gap-1.5 text-[#d6dbe9] hover:text-white sm:inline-flex"
+            title="View connected platforms"
+          >
+            {platforms.map((item) => (
+              <span
+                key={item.platform}
+                title={`${item.capabilities.label}: ${item.connected ? "connected" : "not connected"}`}
+                className={`h-1.5 w-1.5 rounded-full ${
+                  item.connected ? "bg-[#6fd0aa]" : "bg-white/25"
+                }`}
+              />
+            ))}
+            <span className="ml-1 font-mono-tabular text-[10px] uppercase">
+              {connectedCount}/{platforms.length || 4} LIVE
+            </span>
+          </Link>
+          <span className="font-medium tracking-[0.08em] text-white uppercase">
+            YANU STUDIO
+          </span>
+        </div>
+      </div>
+
+      {/* Main workspace: Floating vertical pill rail + airy canvas */}
+      <div className="mx-auto flex w-full max-w-[1440px] flex-1 gap-6 px-6 py-6">
+        {/* Floating vertical pill sidebar rail */}
+        <aside className="aero-rail sticky top-6 flex h-[calc(100vh-5.5rem)] w-14 shrink-0 flex-col items-center justify-between rounded-full py-3">
+          {/* Top circular studio emblem */}
           <Link
             href="/"
-            className="flex items-center gap-2.5 text-[16px] font-medium leading-none text-[#ededed]"
+            title="YanuDashboard"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/80 bg-[#f9fafd] text-[13px] font-semibold text-[#34384a] transition-colors duration-150 hover:bg-white"
           >
-            <span className="h-2.5 w-2.5 rounded-[3px] bg-[#e57c3a]" />
-            <span>YanuDashboard</span>
+            Y
           </Link>
-        </div>
 
-        <nav className="mt-6 space-y-1">
-          <div className="px-2 pb-2 text-[12px] text-[#85858b]">Studio</div>
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active =
-              item.href === "/"
-                ? pathname === "/"
-                : pathname.startsWith(item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex h-9 items-center gap-2.5 rounded-[8px] px-2.5 text-[14px] transition-colors duration-150 ${
-                  active
-                    ? "bg-[#232325] font-medium text-[#ededed] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-                    : "text-[#a1a1a6] hover:bg-[#19191b] hover:text-[#ededed]"
-                }`}
-              >
-                <Icon
-                  className={`h-4 w-4 shrink-0 ${
-                    active ? "text-[#ededed]" : "text-[#85858b]"
+          {/* Center icon navigation */}
+          <nav className="flex flex-col items-center gap-2">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active =
+                item.href === "/"
+                  ? pathname === "/"
+                  : pathname.startsWith(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  title={item.label}
+                  aria-label={item.label}
+                  className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors duration-150 ${
+                    active
+                      ? "bg-[#f9fafd] text-[#34384a]"
+                      : "text-[#6d738b] hover:bg-white/50 hover:text-[#34384a]"
                   }`}
-                  strokeWidth={1.5}
-                />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
+                >
+                  <Icon className="h-4 w-4" strokeWidth={1.5} />
+                </Link>
+              );
+            })}
+          </nav>
 
-        <div className="mt-6 border-t border-[rgba(237,237,237,0.08)] pt-5">
-          <div className="px-2 pb-2 text-[12px] text-[#85858b]">
-            Channel status
-          </div>
-          <div className="space-y-1">
-            {platforms.map((item) => (
-              <Link
-                key={item.platform}
-                href="/connections"
-                className="flex h-8 items-center justify-between rounded-[6px] px-2 text-[13px] text-[#a1a1a6] transition-colors duration-150 hover:bg-[#19191b] hover:text-[#ededed]"
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      item.connected ? "bg-[#4cc38a]" : "bg-[#85858b]/40"
-                    }`}
-                  />
-                  <span className="truncate">{item.capabilities.label}</span>
-                </span>
-                <span className="font-mono-tabular text-[11px] text-[#85858b]">
-                  {item.capabilities.tier === "optional"
-                    ? "opt"
-                    : item.connected
-                      ? "live"
-                      : "off"}
-                </span>
-              </Link>
-            ))}
-          </div>
-        </div>
+          {/* Bottom theme toggle + sign out */}
+          <div className="flex flex-col items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={
+                theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+              }
+              aria-label={
+                theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+              }
+              className="flex h-10 w-10 items-center justify-center rounded-full text-[#6d738b] transition-colors duration-150 hover:bg-white/50 hover:text-[#34384a]"
+            >
+              {theme === "dark" ? (
+                <Sun className="h-4 w-4" strokeWidth={1.5} />
+              ) : (
+                <Moon className="h-4 w-4" strokeWidth={1.5} />
+              )}
+            </button>
 
-        <div className="mt-auto space-y-2 pt-6">
-          {demoMode ? (
-            <div className="rounded-[8px] border border-[rgba(237,237,237,0.08)] bg-[#19191b] px-3 py-2 text-[12px] text-[#a1a1a6]">
-              <div className="flex items-center gap-2 text-[#ededed]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#e57c3a]" />
-                <span>Demo mode active</span>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              title="Sign out"
+              aria-label="Sign out"
+              className="flex h-10 w-10 items-center justify-center rounded-full text-[#6d738b] transition-colors duration-150 hover:bg-white/50 hover:text-[#34384a]"
+            >
+              <LogOut className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+          </div>
+        </aside>
+
+        {/* Main content column */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Breadcrumb + date header matching the reference */}
+          <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 text-[14px]">
+                <span className="font-normal text-[#8c92a8]">DASHBOARD</span>
+                <span className="text-[#a4aac0]">/</span>
+                <h1 className="font-semibold text-[#34384a] uppercase">
+                  {title}
+                </h1>
               </div>
-              <p className="mt-1 text-[11px] leading-4 text-[#85858b]">
-                Simulated APIs until OAuth keys are set
-              </p>
+              {subtitle ? (
+                <p className="mt-1 text-[13px] text-[#646a82]">{subtitle}</p>
+              ) : null}
             </div>
-          ) : null}
 
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="flex h-9 w-full items-center gap-2.5 rounded-[8px] px-2.5 text-[13px] text-[#85858b] transition-colors duration-150 hover:bg-[#19191b] hover:text-[#ededed]"
-          >
-            <LogOut className="h-4 w-4" strokeWidth={1.5} />
-            <span>Sign out</span>
-          </button>
+            <div className="flex items-center gap-3">
+              {demoMode ? (
+                <span className="inline-flex items-center gap-2 rounded-full bg-[#f9fafd] px-3 py-1 text-[12px] text-[#646a82]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#565b70]" />
+                  <span>Demo mode</span>
+                </span>
+              ) : null}
+              {todayLabel ? (
+                <div className="inline-flex items-center gap-2 text-[12px] text-[#646a82]">
+                  <Calendar className="h-4 w-4 text-[#8c92a8]" strokeWidth={1.5} />
+                  <span>{todayLabel}</span>
+                </div>
+              ) : null}
+              {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+            </div>
+          </header>
+
+          <main className="studio-enter flex-1">{children}</main>
         </div>
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-16 shrink-0 items-center justify-between border-b border-[rgba(237,237,237,0.08)] px-8">
-          <div>
-            <h1 className="text-[18px] font-medium leading-tight text-[#ededed]">
-              {title}
-            </h1>
-            {subtitle ? (
-              <p className="mt-0.5 text-[13px] text-[#85858b]">{subtitle}</p>
-            ) : null}
-          </div>
-          {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
-        </header>
-
-        <main className="studio-enter mx-auto w-full max-w-[1440px] flex-1 px-8 py-6">
-          {children}
-        </main>
       </div>
     </div>
   );

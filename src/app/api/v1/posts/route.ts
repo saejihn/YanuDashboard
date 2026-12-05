@@ -5,6 +5,7 @@ import { listUnifiedPosts } from "@/lib/services/comments";
 import {
   createAndStartPublish,
   executePostTargets,
+  processDueScheduledTargets,
 } from "@/lib/services/publish";
 import type { Platform } from "@/lib/store/types";
 
@@ -19,6 +20,13 @@ const createPostSchema = z.object({
     .array(z.enum(["youtube", "instagram", "facebook", "tiktok"]))
     .optional(),
   overrides: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  scheduledAt: z.string().nullable().optional(),
+  scheduledByPlatform: z
+    .record(
+      z.enum(["youtube", "instagram", "facebook", "tiktok"]),
+      z.string().nullable(),
+    )
+    .optional(),
   publish: z.boolean().default(true),
 });
 
@@ -27,6 +35,7 @@ export async function GET(req: Request) {
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  await processDueScheduledTargets();
   const url = new URL(req.url);
   const includeRemote = url.searchParams.get("include_remote") !== "false";
   const data = await listUnifiedPosts(includeRemote);
@@ -64,11 +73,19 @@ export async function POST(req: Request) {
       hashtags: parsed.data.hashtags,
       platforms: parsed.data.platforms as Platform[] | undefined,
       overrides: parsed.data.overrides,
+      scheduledAt: parsed.data.scheduledAt ?? null,
+      scheduledByPlatform: parsed.data.scheduledByPlatform as
+        | Partial<Record<Platform, string | null>>
+        | undefined,
       source: auth.actor === "owner" ? "web" : "api",
       publish: parsed.data.publish,
     });
 
-    if (parsed.data.publish) {
+    const hasPendingTargets = created.targets.some(
+      (t) => t.status === "pending",
+    );
+
+    if (parsed.data.publish && hasPendingTargets) {
       // On Next.js / Vercel, schedule background target execution via after() when available;
       // in non-Next test runtimes, execute immediately so callers receive real state.
       try {

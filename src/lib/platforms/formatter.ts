@@ -35,6 +35,40 @@ const MAX_CHARS_BY_PLATFORM: Record<Platform, number> = {
 
 const YOUTUBE_MAX_TITLE = 100;
 
+export interface PlatformHashtagRule {
+  recommendedRange: string;
+  maxLimit: number | null;
+  note: string;
+  defaultTags: string[];
+}
+
+export const PLATFORM_HASHTAG_RULES: Record<Platform, PlatformHashtagRule> = {
+  youtube: {
+    recommendedRange: "1–3 tags",
+    maxLimit: 15,
+    note: "Shows first 3 above title; >15 tags are ignored. #Shorts auto-added.",
+    defaultTags: ["Shorts"],
+  },
+  instagram: {
+    recommendedRange: "3–5 tags",
+    maxLimit: 30,
+    note: "Max 30 tags; 3–5 niche tags perform best on Reels.",
+    defaultTags: ["reels"],
+  },
+  facebook: {
+    recommendedRange: "3–5 tags",
+    maxLimit: null,
+    note: "3–5 relevant tags in description; avoid YouTube-only #Shorts.",
+    defaultTags: ["reels"],
+  },
+  tiktok: {
+    recommendedRange: "3–5 tags",
+    maxLimit: null,
+    note: "Counts toward the 2,200-char caption limit.",
+    defaultTags: ["fyp"],
+  },
+};
+
 export function normalizeHashtagToken(raw: string): string {
   const stripped = raw.trim().replace(/^#+/, "");
   const cleaned = stripped.replace(/[^a-zA-Z0-9_]/g, "");
@@ -118,7 +152,11 @@ export function formatPostForPlatform(
     } else {
       title = rawTitle || "Untitled Reel";
     }
-    if (mergedTags.length > 3) {
+    if (mergedTags.length > 15) {
+      warnings.push(
+        `YouTube ignores all hashtags when more than 15 are used (${mergedTags.length} provided).`,
+      );
+    } else if (mergedTags.length > 3) {
       warnings.push(
         "YouTube displays only the first 3 hashtags above the video title.",
       );
@@ -127,7 +165,7 @@ export function formatPostForPlatform(
 
   if (platform === "instagram" && mergedTags.length > 30) {
     warnings.push(
-      `Instagram recommends at most 30 hashtags (${mergedTags.length} provided).`,
+      `Instagram allows at most 30 hashtags (${mergedTags.length} provided).`,
     );
   }
 

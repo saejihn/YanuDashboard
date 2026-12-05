@@ -1,5 +1,5 @@
 import { isDemoMode } from "@/lib/env";
-import type { Platform } from "@/lib/store/types";
+import type { Platform, PlatformAccountRecord } from "@/lib/store/types";
 import { createDemoAdapter } from "./demo";
 import { facebookAdapter } from "./facebook";
 import { instagramAdapter } from "./instagram";
@@ -37,4 +37,15 @@ export function getPlatformCapabilities(
   platform: Platform,
 ): PlatformCapabilities {
   return getPlatformAdapter(platform).capabilities;
+}
+
+export function isEffectiveAccountForPlatform(
+  account: PlatformAccountRecord | null | undefined,
+): account is PlatformAccountRecord {
+  if (!account) return false;
+  const real = REAL_ADAPTERS[account.platform];
+  if (real.isConfigured() && account.metadata?.mode === "demo") {
+    return false;
+  }
+  return true;
 }

@@ -119,14 +119,26 @@ export async function executeMcpTool(
             args.overrides && typeof args.overrides === "object"
               ? (args.overrides as Record<string, Record<string, unknown>>)
               : undefined,
+          scheduledAt:
+            typeof args.scheduled_at === "string" ? args.scheduled_at : null,
+          scheduledByPlatform:
+            args.scheduled_by_platform &&
+            typeof args.scheduled_by_platform === "object"
+              ? (args.scheduled_by_platform as Partial<
+                  Record<Platform, string | null>
+                >)
+              : undefined,
           source: "mcp",
           publish: true,
         });
 
-        const updated = await executePostTargets(created.id);
+        const hasPending = created.targets.some((t) => t.status === "pending");
+        const updated = hasPending
+          ? await executePostTargets(created.id)
+          : created;
         return okJson({
           post: updated ?? created,
-          note: "If any target (such as Instagram) is still processing, call get_post_status with post.id to complete and retrieve final URLs.",
+          note: "Scheduled targets remain in 'scheduled' status until their scheduledAt time. If any immediate target (such as Instagram) is still processing, call get_post_status with post.id to complete and retrieve final URLs.",
         });
       } catch (err) {
         return errText(
@@ -245,13 +257,16 @@ export function createYanuMcpServer(scopes: ApiScope[]): McpServer {
       description: z.string(),
       hashtags: z.array(z.string()).default([]),
       platforms: z.array(platformEnum).optional(),
+      overrides: z
+        .record(z.string(), z.record(z.string(), z.unknown()))
+        .optional(),
     },
     async (args) => executeMcpTool(scopes, "preview_reel", args),
   );
 
   server.tool(
     "publish_reel",
-    "Publish a 9:16 Reel video to connected platforms (defaults to connected primary platforms: YouTube Shorts, Instagram Reels, Facebook Reels; TikTok optional).",
+    "Publish or schedule a 9:16 Reel video to connected platforms (defaults to connected primary platforms: YouTube Shorts, Instagram Reels, Facebook Reels; TikTok optional). Supports unified scheduled_at or per-platform scheduled_by_platform ISO timestamps and per-platform overrides (including hashtags).",
     {
       video_url: z.string().optional(),
       media_asset_id: z.string().optional(),
@@ -260,6 +275,13 @@ export function createYanuMcpServer(scopes: ApiScope[]): McpServer {
       description: z.string(),
       hashtags: z.array(z.string()).default([]),
       platforms: z.array(platformEnum).optional(),
+      overrides: z
+        .record(z.string(), z.record(z.string(), z.unknown()))
+        .optional(),
+      scheduled_at: z.string().nullable().optional(),
+      scheduled_by_platform: z
+        .record(platformEnum, z.string().nullable())
+        .optional(),
     },
     async (args) => executeMcpTool(scopes, "publish_reel", args),
   );

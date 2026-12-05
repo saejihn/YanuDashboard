@@ -1,6 +1,9 @@
 import { decryptToken, encryptToken } from "@/lib/crypto";
 import { deleteStagedMedia, validatePublicVideoUrl } from "@/lib/media/s3";
-import { getPlatformAdapter } from "@/lib/platforms";
+import {
+  getPlatformAdapter,
+  isEffectiveAccountForPlatform,
+} from "@/lib/platforms";
 import {
   formatPostForPlatform,
   type PlatformOverride,
@@ -26,6 +29,8 @@ export interface CreatePublishInput {
   hashtags: string[];
   platforms?: Platform[];
   overrides?: Partial<Record<Platform, PlatformOverride>>;
+  scheduledAt?: string | null;
+  scheduledByPlatform?: Partial<Record<Platform, string | null>>;
   source?: PostSource;
   publish?: boolean;
 }
@@ -51,6 +56,9 @@ function computeAggregatePostStatus(targets: PostTargetRecord[]): PostStatus {
   );
   if (hasInFlight) return "publishing";
 
+  const hasScheduled = targets.some((t) => t.status === "scheduled");
+  if (hasScheduled) return "scheduled";
+
   const succeeded = targets.filter(
     (t) => t.status === "published" || t.status === "inbox_draft",
   ).length;
@@ -59,6 +67,26 @@ function computeAggregatePostStatus(targets: PostTargetRecord[]): PostStatus {
   if (succeeded > 0 && failed > 0) return "partial_failure";
   if (failed === targets.length) return "failed";
   return "published";
+}
+
+function resolveTargetSchedule(
+  platform: Platform,
+  input: CreatePublishInput,
+  now: Date,
+): Date | null {
+  const hasPerPlatform =
+    input.scheduledByPlatform != null &&
+    Object.prototype.hasOwnProperty.call(input.scheduledByPlatform, platform);
+  const raw = hasPerPlatform
+    ? input.scheduledByPlatform![platform]
+    : input.scheduledAt;
+
+  if (!raw) return null;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error(`Invalid scheduledAt timestamp for ${platform}`);
+  }
+  return parsed.getTime() > now.getTime() ? parsed : null;
 }
 
 export async function ensureFreshAccountToken(
@@ -143,7 +171,9 @@ export async function createAndStartPublish(
     mediaAssetId = createdMedia.id;
   }
 
-  const accounts = await store.listPlatformAccounts();
+  const accounts = (await store.listPlatformAccounts()).filter(
+    isEffectiveAccountForPlatform,
+  );
   const accountByPlatform = new Map(accounts.map((a) => [a.platform, a]));
 
   const requestedPlatforms: Platform[] =
@@ -152,10 +182,14 @@ export async function createAndStartPublish(
       : PRIMARY_PLATFORMS.filter((p) => accountByPlatform.has(p));
 
   const isPublish = input.publish !== false;
-  const initialPostStatus: PostStatus = isPublish ? "publishing" : "draft";
+  const now = new Date();
 
   const targetInputs = requestedPlatforms.map((platform) => {
     const account = accountByPlatform.get(platform) ?? null;
+    const scheduledAt = isPublish
+      ? resolveTargetSchedule(platform, input, now)
+      : null;
+
     if (!account && isPublish) {
       return {
         platform,
@@ -164,17 +198,29 @@ export async function createAndStartPublish(
         remotePostId: null,
         remoteUrl: null,
         errorMessage: `No ${platform} account connected`,
+        scheduledAt: null,
       };
     }
     return {
       platform,
       platformAccountId: account?.id ?? null,
-      status: "pending" as const,
+      status: scheduledAt ? ("scheduled" as const) : ("pending" as const),
       remotePostId: null,
       remoteUrl: null,
       errorMessage: null,
+      scheduledAt,
     };
   });
+
+  const hasPending = targetInputs.some((t) => t.status === "pending");
+  const hasScheduled = targetInputs.some((t) => t.status === "scheduled");
+  const initialPostStatus: PostStatus = !isPublish
+    ? "draft"
+    : hasPending
+      ? "publishing"
+      : hasScheduled
+        ? "scheduled"
+        : "failed";
 
   return store.createPostWithTargets(
     {
@@ -201,7 +247,9 @@ export async function executePostTargets(
   const post = await store.getPostWithTargets(postId);
   if (!post || !post.media) return post;
 
-  const accounts = await store.listPlatformAccounts();
+  const accounts = (await store.listPlatformAccounts()).filter(
+    isEffectiveAccountForPlatform,
+  );
   const accountByPlatform = new Map(accounts.map((a) => [a.platform, a]));
 
   const pendingTargets = post.targets.filter((t) => t.status === "pending");
@@ -213,6 +261,17 @@ export async function executePostTargets(
         await store.updatePostTarget(target.id, {
           status: "failed",
           errorMessage: `No ${target.platform} account connected`,
+        });
+        return;
+      }
+
+      const blockedIds = Array.isArray(account.metadata?.blockedAccountIds)
+        ? (account.metadata.blockedAccountIds as string[])
+        : [];
+      if (blockedIds.includes(account.accountExternalId)) {
+        await store.updatePostTarget(target.id, {
+          status: "failed",
+          errorMessage: `Publishing blocked: ${account.displayName} (${account.handle}) is marked "Never post" in Connections.`,
         });
         return;
       }
@@ -276,8 +335,23 @@ export async function pollAndAdvancePostStatus(
   opts?: ExecutionOptions,
 ): Promise<PostWithDetails | null> {
   const store = getStore();
-  const post = await store.getPostWithTargets(postId);
+  let post = await store.getPostWithTargets(postId);
   if (!post) return null;
+
+  const nowMs = Date.now();
+  const dueScheduled = post.targets.filter(
+    (t) =>
+      t.status === "scheduled" &&
+      t.scheduledAt != null &&
+      t.scheduledAt.getTime() <= nowMs,
+  );
+  if (dueScheduled.length > 0) {
+    for (const target of dueScheduled) {
+      await store.updatePostTarget(target.id, { status: "pending" });
+    }
+    await store.updatePostStatus(postId, "publishing");
+    post = (await executePostTargets(postId, opts)) ?? post;
+  }
 
   const processingTargets = post.targets.filter(
     (t) => t.status === "processing" && t.remotePostId,
@@ -287,7 +361,9 @@ export async function pollAndAdvancePostStatus(
     return store.getPostWithTargets(postId);
   }
 
-  const accounts = await store.listPlatformAccounts();
+  const accounts = (await store.listPlatformAccounts()).filter(
+    isEffectiveAccountForPlatform,
+  );
   const accountByPlatform = new Map(accounts.map((a) => [a.platform, a]));
 
   await Promise.all(
@@ -338,6 +414,30 @@ export async function pollAndAdvancePostStatus(
   return store.getPostWithTargets(postId);
 }
 
+export async function processDueScheduledTargets(
+  opts?: ExecutionOptions & { now?: Date },
+): Promise<{ processedPostIds: string[]; processedTargetCount: number }> {
+  const store = getStore();
+  const dueTargets = await store.listDueScheduledTargets(opts?.now ?? new Date());
+  if (dueTargets.length === 0) {
+    return { processedPostIds: [], processedTargetCount: 0 };
+  }
+
+  const postIds = Array.from(new Set(dueTargets.map((t) => t.postId)));
+  for (const target of dueTargets) {
+    await store.updatePostTarget(target.id, { status: "pending" });
+  }
+  for (const postId of postIds) {
+    await store.updatePostStatus(postId, "publishing");
+    await executePostTargets(postId, opts);
+  }
+
+  return {
+    processedPostIds: postIds,
+    processedTargetCount: dueTargets.length,
+  };
+}
+
 export async function retryPostTarget(
   postId: string,
   platform: Platform,
@@ -353,6 +453,7 @@ export async function retryPostTarget(
   await store.updatePostTarget(target.id, {
     status: "pending",
     errorMessage: null,
+    scheduledAt: null,
   });
   await store.updatePostStatus(postId, "publishing");
   return executePostTargets(postId, opts);

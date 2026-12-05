@@ -66,13 +66,63 @@ export async function GET(
     const adapter = getPlatformAdapter(platform);
     const exchanged = await adapter.exchangeCode(code, parsed.codeVerifier);
     const store = getStore();
+    const prevAccount = await store.getPlatformAccount(platform);
+    const prevBlocked = Array.isArray(prevAccount?.metadata?.blockedAccountIds)
+      ? (prevAccount!.metadata.blockedAccountIds as string[])
+      : [];
+
+    const mergedMetadata: Record<string, unknown> = {
+      ...exchanged.metadata,
+      ...(prevBlocked.length > 0 ? { blockedAccountIds: prevBlocked } : {}),
+    };
+
+    // If the auto-selected account was previously marked "Never post", pick the first unblocked eligible account
+    let finalExternalId = exchanged.accountExternalId;
+    let finalDisplayName = exchanged.displayName;
+    let finalHandle = exchanged.handle;
+    let finalAvatarUrl = exchanged.avatarUrl;
+    let finalAccessTokenEnc = encryptToken(exchanged.accessToken);
+
+    if (prevBlocked.includes(finalExternalId) && Array.isArray(exchanged.metadata.availableAccounts)) {
+      const candidates = exchanged.metadata.availableAccounts as Array<{
+        id: string;
+        displayName: string;
+        handle: string;
+        avatarUrl: string | null;
+        linkedPageId?: string;
+        canPost: boolean;
+      }>;
+      const safeAlt = candidates.find(
+        (c) => c.canPost && !prevBlocked.includes(c.id),
+      );
+      if (safeAlt) {
+        finalExternalId = safeAlt.id;
+        finalDisplayName = safeAlt.displayName;
+        finalHandle = safeAlt.handle;
+        finalAvatarUrl = safeAlt.avatarUrl;
+        if (platform === "facebook") {
+          mergedMetadata.pageId = safeAlt.id;
+          const pageTokens = exchanged.metadata.pageTokensEnc as
+            | Record<string, string>
+            | undefined;
+          if (pageTokens?.[safeAlt.id]) {
+            finalAccessTokenEnc = pageTokens[safeAlt.id];
+          }
+        } else if (platform === "instagram") {
+          mergedMetadata.igUserId = safeAlt.id;
+          mergedMetadata.linkedPageId = safeAlt.linkedPageId;
+        }
+      }
+    }
+
+    await store.deletePlatformAccount(platform);
     await store.upsertPlatformAccount({
       platform,
-      accountExternalId: exchanged.accountExternalId,
-      displayName: exchanged.displayName,
-      handle: exchanged.handle,
-      avatarUrl: exchanged.avatarUrl,
-      accessTokenEnc: encryptToken(exchanged.accessToken),
+      accountExternalId: finalExternalId,
+      displayName: finalDisplayName,
+      handle: finalHandle,
+      avatarUrl: finalAvatarUrl,
+      accessTokenEnc: finalAccessTokenEnc,
       refreshTokenEnc: exchanged.refreshToken
         ? encryptToken(exchanged.refreshToken)
         : null,
@@ -80,7 +130,7 @@ export async function GET(
         ? new Date(Date.now() + exchanged.expiresInSec * 1000)
         : null,
       scopes: exchanged.scopes,
-      metadata: exchanged.metadata,
+      metadata: mergedMetadata,
       status: "connected",
     });
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronUp,
@@ -14,14 +15,19 @@ import {
 } from "lucide-react";
 import {
   formatAllPlatforms,
+  PLATFORM_HASHTAG_RULES,
   type PlatformOverride,
 } from "@/lib/platforms/formatter";
 import { ALL_PLATFORMS, type Platform } from "@/lib/store/types";
 import {
+  buildSubmitActionLabel,
   defaultSelectedPlatforms,
   formatDurationSec,
   formatFileSizeBytes,
+  formatScheduledLabel,
+  localDateTimeToIso,
   parseHashtagInput,
+  toDateTimeLocalValue,
 } from "@/lib/ui/composer-helpers";
 import type { PlatformSummary } from "@/components/shell/studio-shell";
 import { PlatformPreviewStrip } from "./platform-preview-strip";
@@ -33,6 +39,7 @@ interface TargetStatusView {
   remotePostId: string | null;
   remoteUrl: string | null;
   errorMessage: string | null;
+  scheduledAt?: string | null;
 }
 
 interface PublishedPostView {
@@ -41,12 +48,30 @@ interface PublishedPostView {
   targets: TargetStatusView[];
 }
 
-const DEFAULT_META: Record<Platform, { label: string; tier: "primary" | "optional" }> = {
-  youtube: { label: "YouTube Shorts", tier: "primary" },
-  instagram: { label: "Instagram Reels", tier: "primary" },
-  facebook: { label: "Facebook Reels", tier: "primary" },
-  tiktok: { label: "TikTok", tier: "optional" },
+const DEFAULT_META: Record<
+  Platform,
+  { label: string; shortLabel: string; tier: "primary" | "optional" }
+> = {
+  youtube: { label: "YouTube Shorts", shortLabel: "YouTube", tier: "primary" },
+  instagram: { label: "Instagram Reels", shortLabel: "Instagram", tier: "primary" },
+  facebook: { label: "Facebook Reels", shortLabel: "Facebook", tier: "primary" },
+  tiktok: { label: "TikTok", shortLabel: "TikTok", tier: "optional" },
 };
+
+function initialPlatformHashtags(): Record<Platform, string[]> {
+  return {
+    youtube: [...PLATFORM_HASHTAG_RULES.youtube.defaultTags],
+    instagram: [...PLATFORM_HASHTAG_RULES.instagram.defaultTags],
+    facebook: [...PLATFORM_HASHTAG_RULES.facebook.defaultTags],
+    tiktok: [...PLATFORM_HASHTAG_RULES.tiktok.defaultTags],
+  };
+}
+
+function defaultScheduleDateTimeLocal(): string {
+  const d = new Date(Date.now() + 60 * 60 * 1000);
+  d.setSeconds(0, 0);
+  return toDateTimeLocalValue(d);
+}
 
 export function ReelComposer() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -59,8 +84,41 @@ export function ReelComposer() {
   ]);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [hashtags, setHashtags] = useState<string[]>(["reels", "shorts"]);
+
+  // Hashtag mode: per-platform by default with one-click option to unify
+  const [hashtagMode, setHashtagMode] = useState<"per_platform" | "unified">(
+    "per_platform",
+  );
+  const [activeHashtagPlatform, setActiveHashtagPlatform] =
+    useState<Platform>("youtube");
+  const [unifiedHashtags, setUnifiedHashtags] = useState<string[]>([
+    "reels",
+    "shorts",
+  ]);
+  const [hashtagsByPlatform, setHashtagsByPlatform] = useState<
+    Record<Platform, string[]>
+  >(initialPlatformHashtags);
   const [tagDraft, setTagDraft] = useState("");
+
+  // Scheduler state: publish now vs schedule (per-platform or unified)
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [scheduleMode, setScheduleMode] = useState<"per_platform" | "unified">(
+    "per_platform",
+  );
+  const [unifiedScheduleLocal, setUnifiedScheduleLocal] = useState<string>(
+    defaultScheduleDateTimeLocal,
+  );
+  const [scheduleByPlatformLocal, setScheduleByPlatformLocal] = useState<
+    Partial<Record<Platform, string>>
+  >(() => {
+    const initial = defaultScheduleDateTimeLocal();
+    return {
+      youtube: initial,
+      instagram: initial,
+      facebook: initial,
+    };
+  });
+
   const [overridesOpen, setOverridesOpen] = useState(false);
   const [overrides, setOverrides] = useState<
     Partial<Record<Platform, PlatformOverride>>
@@ -123,15 +181,51 @@ export function ReelComposer() {
     return () => clearInterval(timer);
   }, [activePost]);
 
+  const effectiveOverrides = useMemo(() => {
+    const merged: Partial<Record<Platform, PlatformOverride>> = {};
+    for (const platform of ALL_PLATFORMS) {
+      const base = overrides[platform] ?? {};
+      merged[platform] =
+        hashtagMode === "per_platform"
+          ? { ...base, hashtags: hashtagsByPlatform[platform] ?? [] }
+          : { ...base, hashtags: undefined };
+    }
+    return merged;
+  }, [overrides, hashtagMode, hashtagsByPlatform]);
+
+  const effectiveHashtags = useMemo(
+    () => (hashtagMode === "unified" ? unifiedHashtags : []),
+    [hashtagMode, unifiedHashtags],
+  );
+
+  const effectiveScheduleByPlatformIso = useMemo(() => {
+    const map: Partial<Record<Platform, string | null>> = {};
+    if (!scheduleEnabled) return map;
+    for (const platform of selectedPlatforms) {
+      const localVal =
+        scheduleMode === "unified"
+          ? unifiedScheduleLocal
+          : scheduleByPlatformLocal[platform] ?? "";
+      map[platform] = localDateTimeToIso(localVal);
+    }
+    return map;
+  }, [
+    scheduleEnabled,
+    scheduleMode,
+    unifiedScheduleLocal,
+    scheduleByPlatformLocal,
+    selectedPlatforms,
+  ]);
+
   const formattedByPlatform = useMemo(
     () =>
       formatAllPlatforms(ALL_PLATFORMS, {
         title,
         description,
-        hashtags,
-        overrides,
+        hashtags: effectiveHashtags,
+        overrides: effectiveOverrides,
       }),
-    [title, description, hashtags, overrides],
+    [title, description, effectiveHashtags, effectiveOverrides],
   );
 
   const previewMeta = useMemo(() => {
@@ -148,32 +242,93 @@ export function ReelComposer() {
   }, [platformSummaries]);
 
   function togglePlatform(platform: Platform) {
-    setSelectedPlatforms((prev) =>
-      prev.includes(platform)
+    setSelectedPlatforms((prev) => {
+      const next = prev.includes(platform)
         ? prev.filter((p) => p !== platform)
-        : [...prev, platform],
-    );
+        : [...prev, platform];
+      if (!prev.includes(platform) && scheduleEnabled && !scheduleByPlatformLocal[platform]) {
+        setScheduleByPlatformLocal((curr) => ({
+          ...curr,
+          [platform]: unifiedScheduleLocal || defaultScheduleDateTimeLocal(),
+        }));
+      }
+      return next;
+    });
+  }
+
+  function mergeTagList(prev: string[], parsed: string[]): string[] {
+    const existing = new Set(prev.map((t) => t.toLowerCase()));
+    const merged = [...prev];
+    for (const tag of parsed) {
+      if (!existing.has(tag.toLowerCase())) {
+        existing.add(tag.toLowerCase());
+        merged.push(tag);
+      }
+    }
+    return merged;
   }
 
   function addHashtagsFromDraft() {
     if (!tagDraft.trim()) return;
     const parsed = parseHashtagInput(tagDraft);
-    setHashtags((prev) => {
-      const existing = new Set(prev.map((t) => t.toLowerCase()));
-      const merged = [...prev];
-      for (const tag of parsed) {
-        if (!existing.has(tag.toLowerCase())) {
-          existing.add(tag.toLowerCase());
-          merged.push(tag);
-        }
-      }
-      return merged;
-    });
+    if (hashtagMode === "unified") {
+      setUnifiedHashtags((prev) => mergeTagList(prev, parsed));
+    } else {
+      setHashtagsByPlatform((prev) => ({
+        ...prev,
+        [activeHashtagPlatform]: mergeTagList(
+          prev[activeHashtagPlatform] ?? [],
+          parsed,
+        ),
+      }));
+    }
     setTagDraft("");
   }
 
   function removeHashtag(tag: string) {
-    setHashtags((prev) => prev.filter((t) => t !== tag));
+    if (hashtagMode === "unified") {
+      setUnifiedHashtags((prev) => prev.filter((t) => t !== tag));
+    } else {
+      setHashtagsByPlatform((prev) => ({
+        ...prev,
+        [activeHashtagPlatform]: (prev[activeHashtagPlatform] ?? []).filter(
+          (t) => t !== tag,
+        ),
+      }));
+    }
+  }
+
+  function copyActiveTagsToAll() {
+    const sourceTags = hashtagsByPlatform[activeHashtagPlatform] ?? [];
+    setHashtagsByPlatform({
+      youtube: [...sourceTags],
+      instagram: [...sourceTags],
+      facebook: [...sourceTags],
+      tiktok: [...sourceTags],
+    });
+  }
+
+  function applySchedulePreset(kind: "plus1h" | "plus3h" | "tomorrow9") {
+    const d = new Date();
+    if (kind === "plus1h") {
+      d.setHours(d.getHours() + 1, d.getMinutes(), 0, 0);
+    } else if (kind === "plus3h") {
+      d.setHours(d.getHours() + 3, d.getMinutes(), 0, 0);
+    } else {
+      d.setDate(d.getDate() + 1);
+      d.setHours(9, 0, 0, 0);
+    }
+    const val = toDateTimeLocalValue(d);
+    setUnifiedScheduleLocal(val);
+    if (scheduleMode === "per_platform") {
+      setScheduleByPlatformLocal((prev) => {
+        const next = { ...prev };
+        for (const p of selectedPlatforms) {
+          next[p] = val;
+        }
+        return next;
+      });
+    }
   }
 
   async function handleFileSelect(file: File) {
@@ -277,6 +432,13 @@ export function ReelComposer() {
 
     setSubmitting(true);
     try {
+      const scheduledPayload =
+        publish && scheduleEnabled
+          ? scheduleMode === "unified"
+            ? { scheduledAt: localDateTimeToIso(unifiedScheduleLocal) }
+            : { scheduledByPlatform: effectiveScheduleByPlatformIso }
+          : {};
+
       const res = await fetch("/api/v1/posts", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -285,9 +447,10 @@ export function ReelComposer() {
           videoUrl: stagedMedia ? undefined : videoUrlInput.trim(),
           title: title.trim() || undefined,
           description,
-          hashtags,
+          hashtags: effectiveHashtags,
           platforms: selectedPlatforms,
-          overrides,
+          overrides: effectiveOverrides,
+          ...scheduledPayload,
           publish,
         }),
       });
@@ -305,6 +468,23 @@ export function ReelComposer() {
       );
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleQuickSwitchAccount(
+    platform: "facebook" | "instagram",
+    accountId: string,
+  ) {
+    const res = await fetch("/api/v1/platforms", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ platform, accountId, action: "select" }),
+    });
+    if (!res.ok) return;
+    const refresh = await fetch("/api/v1/platforms");
+    if (refresh.ok) {
+      const data = (await refresh.json()) as { platforms?: PlatformSummary[] };
+      if (data.platforms) setPlatformSummaries(data.platforms);
     }
   }
 
@@ -329,15 +509,15 @@ export function ReelComposer() {
       {/* Top workspace: Composer controls + Live status rail */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Video + Copy + Hashtags */}
-        <div className="space-y-5 rounded-[16px] border border-[rgba(237,237,237,0.08)] bg-[#19191b] p-5 lg:col-span-7">
+        <div className="aero-card space-y-5 rounded-[18px] p-6 lg:col-span-7">
           {/* Video upload / URL */}
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <label className="text-[13px] font-medium text-[#ededed]">
+              <label className="text-[13px] font-medium text-[#34384a]">
                 Reel video (9:16)
               </label>
               {stagedMedia ? (
-                <span className="font-mono-tabular text-[12px] text-[#85858b]">
+                <span className="font-mono-tabular text-[12px] text-[#8c92a8]">
                   {stagedMedia.filename} ·{" "}
                   {formatDurationSec(stagedMedia.durationSec)} ·{" "}
                   {formatFileSizeBytes(stagedMedia.sizeBytes)}
@@ -361,19 +541,19 @@ export function ReelComposer() {
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploading}
-                className="flex h-10 shrink-0 items-center justify-center gap-2 rounded-[8px] border border-[rgba(237,237,237,0.1)] bg-[#232325] px-4 text-[13px] font-medium text-[#ededed] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-colors duration-150 hover:bg-[#2a2a2d] disabled:opacity-50"
+                className="aero-btn-secondary flex h-10 shrink-0 items-center justify-center gap-2 rounded-full px-4 text-[13px] font-medium disabled:opacity-50"
               >
                 {uploading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
+                  <Loader2 className="h-4 w-4 animate-spin text-[#565b70]" strokeWidth={1.5} />
                 ) : (
-                  <Upload className="h-4 w-4 text-[#a1a1a6]" strokeWidth={1.5} />
+                  <Upload className="h-4 w-4 text-[#565b70]" strokeWidth={1.5} />
                 )}
                 <span>{uploading ? "Staging video" : "Upload video"}</span>
               </button>
 
               <div className="relative flex-1">
                 <Film
-                  className="pointer-events-none absolute top-3 left-3 h-4 w-4 text-[#85858b]"
+                  className="pointer-events-none absolute top-3 left-3 h-4 w-4 text-[#8c92a8]"
                   strokeWidth={1.5}
                 />
                 <input
@@ -385,16 +565,16 @@ export function ReelComposer() {
                     if (previewObjectUrl) setPreviewObjectUrl(null);
                   }}
                   placeholder="Or paste a public HTTPS video URL"
-                  className="h-10 w-full rounded-[8px] border border-[rgba(237,237,237,0.08)] bg-[#232325] pr-3 pl-9 text-[13px] text-[#ededed] placeholder-[#85858b] transition-colors duration-150 focus:border-[rgba(237,237,237,0.2)]"
+                  className="aero-input h-10 w-full rounded-full pr-4 pl-9 text-[13px]"
                 />
               </div>
             </div>
 
-            <p className="mt-2 text-[12px] text-[#85858b]">
+            <p className="mt-2 text-[12px] text-[#8c92a8]">
               Uploaded videos stage temporarily in S3/R2 for Instagram and Facebook ingestion, then delete automatically after publish.
             </p>
             {uploadError ? (
-              <p className="mt-1.5 text-[12px] text-[#e5484d]">{uploadError}</p>
+              <p className="mt-1.5 text-[12px] text-[#d95b64]">{uploadError}</p>
             ) : null}
           </div>
 
@@ -403,11 +583,11 @@ export function ReelComposer() {
             <div className="mb-1.5 flex items-center justify-between">
               <label
                 htmlFor="reel-title"
-                className="text-[13px] font-medium text-[#ededed]"
+                className="text-[13px] font-medium text-[#34384a]"
               >
                 Title
               </label>
-              <span className="font-mono-tabular text-[12px] text-[#85858b]">
+              <span className="font-mono-tabular text-[12px] text-[#8c92a8]">
                 {title.length}/100 · YouTube Shorts
               </span>
             </div>
@@ -417,7 +597,7 @@ export function ReelComposer() {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Short, clear title for YouTube Shorts"
-              className="h-10 w-full rounded-[8px] border border-[rgba(237,237,237,0.08)] bg-[#232325] px-3 text-[14px] text-[#ededed] placeholder-[#85858b] transition-colors duration-150 focus:border-[rgba(237,237,237,0.2)]"
+              className="aero-input h-10 w-full rounded-[10px] px-3 text-[14px]"
             />
           </div>
 
@@ -426,11 +606,11 @@ export function ReelComposer() {
             <div className="mb-1.5 flex items-center justify-between">
               <label
                 htmlFor="reel-description"
-                className="text-[13px] font-medium text-[#ededed]"
+                className="text-[13px] font-medium text-[#34384a]"
               >
                 Description
               </label>
-              <span className="font-mono-tabular text-[12px] text-[#85858b]">
+              <span className="font-mono-tabular text-[12px] text-[#8c92a8]">
                 {description.length} chars
               </span>
             </div>
@@ -440,36 +620,99 @@ export function ReelComposer() {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Write your Reel description. Inline #hashtags are deduplicated automatically."
-              className="w-full resize-none rounded-[8px] border border-[rgba(237,237,237,0.08)] bg-[#232325] p-3 text-[14px] leading-5 text-[#ededed] placeholder-[#85858b] transition-colors duration-150 focus:border-[rgba(237,237,237,0.2)]"
+              className="aero-input w-full resize-none rounded-[10px] p-3 text-[14px] leading-5"
             />
           </div>
 
-          {/* Hashtags */}
+          {/* Hashtags (Per-platform with option to Unify) */}
           <div>
-            <div className="mb-1.5 flex items-center justify-between">
+            <div className="mb-2 flex items-center justify-between gap-2">
               <label
                 htmlFor="reel-hashtags"
-                className="text-[13px] font-medium text-[#ededed]"
+                className="text-[13px] font-medium text-[#34384a]"
               >
                 Hashtags
               </label>
-              <span className="font-mono-tabular text-[12px] text-[#85858b]">
-                {hashtags.length} tags
-              </span>
+
+              <div className="aero-well inline-flex rounded-[8px] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setHashtagMode("per_platform")}
+                  className={`rounded-[6px] px-2.5 py-1 transition-colors duration-150 ${
+                    hashtagMode === "per_platform"
+                      ? "bg-white font-medium text-[#34384a] shadow-xs"
+                      : "text-[#8c92a8] hover:text-[#34384a]"
+                  }`}
+                >
+                  Per platform
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHashtagMode("unified")}
+                  className={`rounded-[6px] px-2.5 py-1 transition-colors duration-150 ${
+                    hashtagMode === "unified"
+                      ? "bg-white font-medium text-[#34384a] shadow-xs"
+                      : "text-[#8c92a8] hover:text-[#34384a]"
+                  }`}
+                >
+                  Unify
+                </button>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 rounded-[8px] border border-[rgba(237,237,237,0.08)] bg-[#232325] p-2">
-              {hashtags.map((tag) => (
+            {hashtagMode === "per_platform" ? (
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {ALL_PLATFORMS.map((platform) => {
+                    const active = activeHashtagPlatform === platform;
+                    const count = (hashtagsByPlatform[platform] ?? []).length;
+                    return (
+                      <button
+                        key={platform}
+                        type="button"
+                        onClick={() => {
+                          addHashtagsFromDraft();
+                          setActiveHashtagPlatform(platform);
+                        }}
+                        className={`inline-flex h-7 items-center gap-1.5 rounded-[7px] border px-2.5 text-[12px] transition-colors duration-150 ${
+                          active
+                            ? "border-[rgba(86,91,112,0.26)] bg-[#e6eaf4] font-medium text-[#404457] shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]"
+                            : "border-[rgba(64,68,87,0.1)] bg-white/70 text-[#646a82] hover:bg-white hover:text-[#34384a]"
+                        }`}
+                      >
+                        <span>{DEFAULT_META[platform].shortLabel}</span>
+                        <span className="font-mono-tabular text-[11px] text-[#8c92a8]">
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={copyActiveTagsToAll}
+                  className="text-[11px] text-[#646a82] hover:text-[#404457]"
+                >
+                  Copy to all
+                </button>
+              </div>
+            ) : null}
+
+            <div className="aero-input flex flex-wrap items-center gap-1.5 rounded-[10px] p-2">
+              {(hashtagMode === "unified"
+                ? unifiedHashtags
+                : hashtagsByPlatform[activeHashtagPlatform] ?? []
+              ).map((tag) => (
                 <span
                   key={tag}
-                  className="inline-flex h-6 items-center gap-1 rounded-[5px] border border-[rgba(237,237,237,0.08)] bg-[#19191b] px-2 font-mono-tabular text-[12px] text-[#ededed]"
+                  className="inline-flex h-6 items-center gap-1 rounded-full border border-[#c3cfe8] bg-[#edf2fb] px-2.5 font-mono-tabular text-[12px] text-[#454b66]"
                 >
                   <span>#{tag}</span>
                   <button
                     type="button"
                     onClick={() => removeHashtag(tag)}
                     aria-label={`Remove hashtag ${tag}`}
-                    className="text-[#85858b] hover:text-[#ededed]"
+                    className="text-[#6998c2] hover:text-[#34384a]"
                   >
                     <X className="h-3 w-3" strokeWidth={1.5} />
                   </button>
@@ -487,18 +730,28 @@ export function ReelComposer() {
                   }
                 }}
                 onBlur={addHashtagsFromDraft}
-                placeholder="Add hashtag and press Enter"
-                className="h-6 min-w-[160px] flex-1 bg-transparent px-1.5 text-[13px] text-[#ededed] placeholder-[#85858b] focus:outline-none"
+                placeholder={
+                  hashtagMode === "unified"
+                    ? "Add shared hashtag and press Enter"
+                    : `Add ${DEFAULT_META[activeHashtagPlatform].shortLabel} hashtag and press Enter`
+                }
+                className="h-6 min-w-[160px] flex-1 bg-transparent px-1.5 text-[13px] text-[#34384a] placeholder-[#8c92a8] focus:outline-none"
               />
             </div>
+
+            <p className="mt-1.5 text-[11px] text-[#8c92a8]">
+              {hashtagMode === "per_platform"
+                ? `${DEFAULT_META[activeHashtagPlatform].label}: ${PLATFORM_HASHTAG_RULES[activeHashtagPlatform].note}`
+                : "Unified tags apply to all platforms. YouTube displays the first 3 above title (max 15); Instagram allows up to 30."}
+            </p>
           </div>
 
           {/* Collapsible per-platform overrides */}
-          <div className="border-t border-[rgba(237,237,237,0.08)] pt-4">
+          <div className="border-t border-[rgba(64,68,87,0.08)] pt-4">
             <button
               type="button"
               onClick={() => setOverridesOpen((v) => !v)}
-              className="flex w-full items-center justify-between text-[13px] text-[#a1a1a6] hover:text-[#ededed]"
+              className="flex w-full items-center justify-between text-[13px] text-[#646a82] hover:text-[#34384a]"
             >
               <span>Platform overrides</span>
               {overridesOpen ? (
@@ -509,8 +762,8 @@ export function ReelComposer() {
             </button>
 
             {overridesOpen ? (
-              <div className="mt-3 space-y-3 rounded-[10px] border border-[rgba(237,237,237,0.08)] bg-[#141415] p-3">
-                <label className="flex items-center justify-between text-[13px] text-[#a1a1a6]">
+              <div className="aero-well mt-3 space-y-3 rounded-[12px] p-3.5">
+                <label className="flex items-center justify-between text-[13px] text-[#646a82]">
                   <span>Append #Shorts to YouTube description</span>
                   <input
                     type="checkbox"
@@ -524,12 +777,12 @@ export function ReelComposer() {
                         },
                       }))
                     }
-                    className="h-4 w-4 accent-[#e57c3a]"
+                    className="h-4 w-4 accent-[#565b70]"
                   />
                 </label>
 
                 <div>
-                  <label className="mb-1 block text-[12px] text-[#85858b]">
+                  <label className="mb-1 block text-[12px] text-[#8c92a8]">
                     Instagram custom caption (optional)
                   </label>
                   <input
@@ -545,7 +798,7 @@ export function ReelComposer() {
                       }))
                     }
                     placeholder="Leave blank to use main description"
-                    className="h-9 w-full rounded-[8px] border border-[rgba(237,237,237,0.08)] bg-[#232325] px-3 text-[13px] text-[#ededed] placeholder-[#85858b]"
+                    className="aero-input h-9 w-full rounded-[8px] px-3 text-[13px]"
                   />
                 </div>
               </div>
@@ -553,14 +806,14 @@ export function ReelComposer() {
           </div>
         </div>
 
-        {/* Right: Destinations + Actions + Live Publish Rail */}
-        <div className="flex flex-col justify-between space-y-5 rounded-[16px] border border-[rgba(237,237,237,0.08)] bg-[#19191b] p-5 lg:col-span-5">
+        {/* Right: Destinations + Schedule + Actions + Live Publish Rail */}
+        <div className="aero-card flex flex-col justify-between space-y-5 rounded-[18px] p-6 lg:col-span-5">
           <div className="space-y-4">
             <div>
-              <h2 className="text-[15px] font-medium text-[#ededed]">
+              <h2 className="text-[15px] font-medium text-[#34384a]">
                 Destinations
               </h2>
-              <p className="mt-0.5 text-[13px] text-[#85858b]">
+              <p className="mt-0.5 text-[13px] text-[#8c92a8]">
                 YouTube, Instagram, and Facebook publish directly. TikTok is optional.
               </p>
             </div>
@@ -571,60 +824,267 @@ export function ReelComposer() {
                   (p) => p.platform === meta.platform,
                 );
                 const selected = selectedPlatforms.includes(meta.platform);
+                const blockedIds = summary?.account?.blockedAccountIds ?? [];
+                const activeExternalId = summary?.account?.accountExternalId;
+                const isActiveBlocked = Boolean(
+                  activeExternalId && blockedIds.includes(activeExternalId),
+                );
+                const eligibleBoundAccounts = (
+                  summary?.account?.availableAccounts ?? []
+                ).filter((a) => a.canPost && !blockedIds.includes(a.id));
+
                 return (
-                  <button
+                  <div
                     key={meta.platform}
-                    type="button"
-                    onClick={() => togglePlatform(meta.platform)}
-                    className={`flex w-full items-center justify-between rounded-[10px] border px-3.5 py-2.5 text-left transition-colors duration-150 ${
+                    className={`rounded-[12px] border transition-colors duration-150 ${
                       selected
-                        ? "border-[#e57c3a]/50 bg-[#232325]"
-                        : "border-[rgba(237,237,237,0.08)] bg-[#141415] hover:bg-[#1e1e21]"
+                        ? "border-[rgba(86,91,112,0.26)] bg-[#eef0f7]"
+                        : "border-[rgba(64,68,87,0.08)] bg-white/55"
                     }`}
                   >
-                    <div className="flex items-center gap-3">
-                      <span
-                        className={`flex h-4 w-4 items-center justify-center rounded-[4px] border ${
-                          selected
-                            ? "border-[#e57c3a] bg-[#e57c3a] text-[#141415]"
-                            : "border-[rgba(237,237,237,0.2)] bg-transparent"
-                        }`}
-                      >
-                        {selected ? (
-                          <Check className="h-3 w-3" strokeWidth={2.5} />
-                        ) : null}
-                      </span>
-                      <div>
-                        <div className="text-[13px] font-medium text-[#ededed]">
-                          {meta.label}
-                        </div>
-                        <div className="text-[12px] text-[#85858b]">
-                          {summary?.connected
-                            ? summary.account?.handle
-                            : "Not connected"}
-                          {meta.tier === "optional" ? " · Optional inbox draft" : ""}
+                    <button
+                      type="button"
+                      onClick={() => togglePlatform(meta.platform)}
+                      className="flex w-full items-center justify-between px-3.5 py-2.5 text-left"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span
+                          className={`flex h-4 w-4 items-center justify-center rounded-full border ${
+                            selected
+                              ? "border-[#565b70] bg-[#565b70] text-white"
+                              : "border-[rgba(64,68,87,0.22)] bg-white/80"
+                          }`}
+                        >
+                          {selected ? (
+                            <Check className="h-3 w-3" strokeWidth={2.5} />
+                          ) : null}
+                        </span>
+                        <div>
+                          <div className="text-[13px] font-medium text-[#34384a]">
+                            {meta.label}
+                          </div>
+                          <div className="text-[12px] text-[#8c92a8]">
+                            {summary?.connected
+                              ? `${summary.account?.displayName} (${summary.account?.handle})`
+                              : "Not connected"}
+                            {meta.tier === "optional" ? " · Optional inbox draft" : ""}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        summary?.connected ? "bg-[#4cc38a]" : "bg-[#85858b]/40"
-                      }`}
-                    />
-                  </button>
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          isActiveBlocked
+                            ? "bg-[#c95f6b]"
+                            : summary?.connected
+                              ? "bg-[#3f9c7b]"
+                              : "bg-[#b9c8d6]"
+                        }`}
+                      />
+                    </button>
+
+                    {summary?.connected &&
+                    (meta.platform === "facebook" ||
+                      meta.platform === "instagram") &&
+                    (eligibleBoundAccounts.length > 1 || isActiveBlocked) ? (
+                      <div className="border-t border-[rgba(64,68,87,0.08)] px-3.5 py-2">
+                        {isActiveBlocked ? (
+                          <p className="text-[11px] text-[#b83c44]">
+                            Active account is marked Never post — pick another bound account in Connections.
+                          </p>
+                        ) : (
+                          <label className="flex items-center justify-between gap-2 text-[11px] text-[#646a82]">
+                            <span>Posting to</span>
+                            <select
+                              value={activeExternalId ?? ""}
+                              onChange={(e) =>
+                                void handleQuickSwitchAccount(
+                                  meta.platform as "facebook" | "instagram",
+                                  e.target.value,
+                                )
+                              }
+                              className="aero-input h-7 max-w-[210px] rounded-full px-2.5 text-[11px]"
+                            >
+                              {eligibleBoundAccounts.map((acc) => (
+                                <option key={acc.id} value={acc.id}>
+                                  {acc.displayName} ({acc.handle})
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
                 );
               })}
             </div>
 
-            {/* Live Publish Status Rail (Moment 2) */}
+            {/* Schedule section (Separate per platform with option to unify) */}
+            <div className="aero-well rounded-[14px] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CalendarClock
+                    className="h-4 w-4 text-[#565b70]"
+                    strokeWidth={1.5}
+                  />
+                  <span className="text-[13px] font-medium text-[#34384a]">
+                    Timing
+                  </span>
+                </div>
+
+                <div className="inline-flex rounded-[8px] border border-[rgba(64,68,87,0.1)] bg-white/65 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setScheduleEnabled(false)}
+                    className={`rounded-[6px] px-2.5 py-1 transition-colors duration-150 ${
+                      !scheduleEnabled
+                        ? "bg-[#e6eaf4] font-medium text-[#404457]"
+                        : "text-[#8c92a8] hover:text-[#34384a]"
+                    }`}
+                  >
+                    Publish now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScheduleEnabled(true)}
+                    className={`rounded-[6px] px-2.5 py-1 transition-colors duration-150 ${
+                      scheduleEnabled
+                        ? "bg-[#e6eaf4] font-medium text-[#404457]"
+                        : "text-[#8c92a8] hover:text-[#34384a]"
+                    }`}
+                  >
+                    Schedule
+                  </button>
+                </div>
+              </div>
+
+              {scheduleEnabled ? (
+                <div className="mt-3 space-y-3 border-t border-[rgba(64,68,87,0.08)] pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex rounded-[8px] border border-[rgba(64,68,87,0.1)] bg-white/65 p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setScheduleMode("per_platform")}
+                        className={`rounded-[6px] px-2.5 py-1 transition-colors duration-150 ${
+                          scheduleMode === "per_platform"
+                            ? "bg-[#e6eaf4] font-medium text-[#404457]"
+                            : "text-[#8c92a8] hover:text-[#34384a]"
+                        }`}
+                      >
+                        Per platform
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setScheduleMode("unified")}
+                        className={`rounded-[6px] px-2.5 py-1 transition-colors duration-150 ${
+                          scheduleMode === "unified"
+                            ? "bg-[#e6eaf4] font-medium text-[#404457]"
+                            : "text-[#8c92a8] hover:text-[#34384a]"
+                        }`}
+                      >
+                        Unify time
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => applySchedulePreset("plus1h")}
+                        className="rounded-[6px] border border-[rgba(64,68,87,0.1)] bg-white/80 px-2 py-0.5 text-[#646a82] hover:bg-white hover:text-[#34384a]"
+                      >
+                        +1h
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applySchedulePreset("plus3h")}
+                        className="rounded-[6px] border border-[rgba(64,68,87,0.1)] bg-white/80 px-2 py-0.5 text-[#646a82] hover:bg-white hover:text-[#34384a]"
+                      >
+                        +3h
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applySchedulePreset("tomorrow9")}
+                        className="rounded-[6px] border border-[rgba(64,68,87,0.1)] bg-white/80 px-2 py-0.5 text-[#646a82] hover:bg-white hover:text-[#34384a]"
+                      >
+                        Tomorrow 9am
+                      </button>
+                    </div>
+                  </div>
+
+                  {scheduleMode === "unified" ? (
+                    <div>
+                      <label
+                        htmlFor="unified-schedule-time"
+                        className="mb-1 block text-[11px] text-[#8c92a8]"
+                      >
+                        Publish all selected platforms at
+                      </label>
+                      <input
+                        id="unified-schedule-time"
+                        type="datetime-local"
+                        value={unifiedScheduleLocal}
+                        onChange={(e) => setUnifiedScheduleLocal(e.target.value)}
+                        className="aero-input h-9 w-full rounded-[8px] px-2.5 font-mono-tabular text-[12px]"
+                      />
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {selectedPlatforms.map((platform) => {
+                        const val = scheduleByPlatformLocal[platform] ?? "";
+                        return (
+                          <div
+                            key={platform}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <span className="w-20 shrink-0 text-[12px] text-[#646a82]">
+                              {DEFAULT_META[platform].shortLabel}
+                            </span>
+                            <input
+                              type="datetime-local"
+                              aria-label={`${DEFAULT_META[platform].label} schedule time`}
+                              value={val}
+                              onChange={(e) =>
+                                setScheduleByPlatformLocal((prev) => ({
+                                  ...prev,
+                                  [platform]: e.target.value,
+                                }))
+                              }
+                              className="aero-input h-8 flex-1 rounded-[7px] px-2 font-mono-tabular text-[12px]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setScheduleByPlatformLocal((prev) => ({
+                                  ...prev,
+                                  [platform]: "",
+                                }))
+                              }
+                              title="Clear to publish this platform immediately"
+                              className="h-8 rounded-[7px] border border-[rgba(64,68,87,0.1)] bg-white/80 px-2 text-[11px] text-[#646a82] hover:bg-white hover:text-[#34384a]"
+                            >
+                              Now
+                            </button>
+                          </div>
+                        );
+                      })}
+                      <p className="text-[11px] text-[#8c92a8]">
+                        Leave a platform blank (or click Now) to publish it immediately while others wait.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Live Publish Status Rail */}
             {activePost ? (
-              <div className="rounded-[12px] border border-[rgba(237,237,237,0.08)] bg-[#141415] p-3.5">
+              <div className="aero-well rounded-[14px] p-3.5">
                 <div className="mb-2.5 flex items-center justify-between">
-                  <span className="text-[13px] font-medium text-[#ededed]">
+                  <span className="text-[13px] font-medium text-[#34384a]">
                     Publish status
                   </span>
-                  <span className="font-mono-tabular text-[12px] text-[#a1a1a6]">
+                  <span className="font-mono-tabular text-[12px] text-[#646a82]">
                     {activePost.status.replace("_", " ")}
                   </span>
                 </div>
@@ -632,27 +1092,29 @@ export function ReelComposer() {
                   {activePost.targets.map((t) => (
                     <div
                       key={t.id}
-                      className="flex items-center justify-between rounded-[8px] border border-[rgba(237,237,237,0.06)] bg-[#19191b] px-3 py-2 text-[12px]"
+                      className="flex items-center justify-between rounded-[9px] border border-[rgba(64,68,87,0.08)] bg-white/85 px-3 py-2 text-[12px]"
                     >
                       <div className="flex items-center gap-2">
                         <span
                           className={`h-2 w-2 rounded-full ${
                             t.status === "published"
-                              ? "bg-[#4cc38a]"
+                              ? "bg-[#38a87e]"
                               : t.status === "inbox_draft"
-                                ? "bg-[#e5a93a]"
+                                ? "bg-[#cf8a36]"
                                 : t.status === "failed"
-                                  ? "bg-[#e5484d]"
-                                  : "bg-[#e57c3a]"
+                                  ? "bg-[#d95b64]"
+                                  : "bg-[#565b70]"
                           }`}
                         />
-                        <span className="font-medium text-[#ededed]">
+                        <span className="font-medium text-[#34384a]">
                           {DEFAULT_META[t.platform].label}
                         </span>
-                        <span className="font-mono-tabular text-[#85858b]">
+                        <span className="font-mono-tabular text-[#8c92a8]">
                           {t.status === "inbox_draft"
                             ? "Sent to TikTok Inbox"
-                            : t.status}
+                            : t.status === "scheduled" && t.scheduledAt
+                              ? `scheduled · ${formatScheduledLabel(t.scheduledAt)}`
+                              : t.status}
                         </span>
                       </div>
 
@@ -662,7 +1124,7 @@ export function ReelComposer() {
                             href={t.remoteUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-[#a1a1a6] hover:text-[#ededed]"
+                            className="inline-flex items-center gap-1 text-[#565b70] hover:underline"
                           >
                             <span>Open</span>
                             <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
@@ -672,7 +1134,7 @@ export function ReelComposer() {
                           <button
                             type="button"
                             onClick={() => handleRetry(t.platform)}
-                            className="inline-flex items-center gap-1 text-[#e57c3a] hover:underline"
+                            className="inline-flex items-center gap-1 text-[#404457] hover:underline"
                           >
                             <RefreshCw className="h-3 w-3" strokeWidth={1.5} />
                             <span>Retry</span>
@@ -686,24 +1148,29 @@ export function ReelComposer() {
             ) : null}
           </div>
 
-          <div className="space-y-2.5 border-t border-[rgba(237,237,237,0.08)] pt-4">
+          <div className="space-y-2.5 border-t border-[rgba(64,68,87,0.08)] pt-4">
             {submitError ? (
-              <p className="text-[12px] text-[#e5484d]">{submitError}</p>
+              <p className="text-[12px] text-[#d95b64]">{submitError}</p>
             ) : null}
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 disabled={submitting || uploading}
                 onClick={() => handleSubmit(true)}
-                className="flex h-10 flex-1 items-center justify-center gap-2 rounded-[8px] bg-[#ededed] px-4 text-[14px] font-medium text-[#141415] transition-[background-color,transform,opacity] duration-150 hover:bg-white active:scale-[0.98] disabled:opacity-50"
+                className="aero-btn-primary flex h-10 flex-1 items-center justify-center gap-2 rounded-full px-5 text-[14px] font-medium disabled:opacity-50"
               >
                 {submitting ? (
                   <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
                 ) : null}
                 <span>
                   {submitting
-                    ? "Publishing"
-                    : `Publish to ${selectedPlatforms.length} ${selectedPlatforms.length === 1 ? "platform" : "platforms"}`}
+                    ? scheduleEnabled
+                      ? "Scheduling"
+                      : "Publishing"
+                    : buildSubmitActionLabel(
+                        selectedPlatforms,
+                        effectiveScheduleByPlatformIso,
+                      )}
                 </span>
               </button>
 
@@ -711,7 +1178,7 @@ export function ReelComposer() {
                 type="button"
                 disabled={submitting || uploading}
                 onClick={() => handleSubmit(false)}
-                className="h-10 rounded-[8px] border border-[rgba(237,237,237,0.1)] bg-[#232325] px-4 text-[13px] font-medium text-[#ededed] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-colors duration-150 hover:bg-[#2a2a2d] disabled:opacity-50"
+                className="aero-btn-secondary h-10 rounded-full px-5 text-[13px] font-medium disabled:opacity-50"
               >
                 Save draft
               </button>
@@ -720,12 +1187,13 @@ export function ReelComposer() {
         </div>
       </div>
 
-      {/* Bottom workspace: 4-up 9:16 Platform Preview Strip (Moment 1) */}
+      {/* Bottom workspace: 4-up 9:16 Platform Preview Strip */}
       <PlatformPreviewStrip
         videoUrl={effectivePreviewUrl}
         platforms={previewMeta}
         selectedPlatforms={selectedPlatforms}
         formattedByPlatform={formattedByPlatform}
+        scheduledByPlatform={effectiveScheduleByPlatformIso}
         showSafeZones={showSafeZones}
         onToggleSafeZones={() => setShowSafeZones((v) => !v)}
       />
