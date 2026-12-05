@@ -137,7 +137,7 @@ export function StudioShell({
           </div>
           <span className="hidden text-[#8d94ad] sm:inline">·</span>
           <span className="hidden truncate text-[#c7cde0] md:inline">
-            REELS STUDIO &nbsp;|&nbsp; MULTI-PLATFORM &nbsp;//&nbsp; YANUDASHBOARD 001
+            REELS STUDIO &nbsp;|&nbsp; MULTI-PLATFORM &nbsp;//&nbsp; LUPUS FIRESTAR
           </span>
         </div>
 
