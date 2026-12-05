@@ -10,7 +10,7 @@ import { PLATFORM_IDENTITY, PlatformBadge } from "@/components/ui/platform-badge
 import { Pagination } from "@/components/ui/pagination";
 import { paginate } from "@/lib/ui/pagination";
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 6;
 
 const PLATFORMS: Platform[] = ["youtube", "facebook", "instagram"];
 
