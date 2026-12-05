@@ -158,6 +158,15 @@ export function MetricsDashboardView() {
   }
   if (!data) return null;
 
+  const activeTiles =
+    tab === "all"
+      ? data.tiles
+      : (data.tilesByPlatform?.[tab] ?? [
+          { key: "views", lifetime: null, last28: null, prev28: null, platforms: [] },
+          { key: "likes", lifetime: null, last28: null, prev28: null, platforms: [] },
+          { key: "comments", lifetime: null, last28: null, prev28: null, platforms: [] },
+          { key: "videosLive", lifetime: 0, last28: null, prev28: null, platforms: [] },
+        ]);
   const totalShare = data.shareOfViews.reduce((a, s) => a + s.views, 0);
   const paged = paginate(rows, pageNum, PAGE_SIZE);
 
@@ -188,63 +197,6 @@ export function MetricsDashboardView() {
         </div>
       ) : null}
 
-      {/* Summary tiles */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {data.tiles.map((tile) => {
-          const partial =
-            tile.key !== "videosLive" && tile.platforms.length > 0 && tile.platforms.length < platformsShown.length;
-          return (
-            <div key={tile.key} className="aero-card rounded-[14px] p-4">
-              <div className="text-[12px] text-[#8c92a8]">
-                {TILE_LABELS[tile.key]}
-                {partial ? ` · ${platformList(tile.platforms)}` : ""}
-              </div>
-              <div className="mt-1 font-mono-tabular text-[24px] font-medium text-[#34384a]">{fmt(tile.lifetime)}</div>
-              <div className="mt-1 text-[11px] text-[#8c92a8]">
-                {tile.key === "videosLive" ? (
-                  "Across connected platforms"
-                ) : tile.last28 !== null ? (
-                  <>
-                    Last 28 days: {fmt(tile.last28)}
-                    {tile.prev28 !== null ? (
-                      <span className={tile.last28 >= tile.prev28 ? "text-[#237859]" : "text-[#b83c44]"}>
-                        {" "}
-                        ({change(tile.last28, tile.prev28)})
-                      </span>
-                    ) : null}
-                  </>
-                ) : (
-                  "Trends appear after a few days of data"
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Share of views */}
-      {totalShare > 0 ? (
-        <div className="aero-card rounded-[14px] p-4">
-          <div className="text-[12px] text-[#8c92a8]">Share of views</div>
-          <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-[#e6eaf4]" aria-hidden>
-            {data.shareOfViews.map((s) => (
-              <i
-                key={s.platform}
-                style={{ width: `${(s.views / totalShare) * 100}%`, background: PLATFORM_IDENTITY[s.platform].color }}
-              />
-            ))}
-          </div>
-          <div className="mt-2 flex flex-wrap gap-3 text-[12px] text-[#646a82]">
-            {data.shareOfViews.map((s) => (
-              <span key={s.platform} className="inline-flex items-center gap-1">
-                <PlatformBadge platform={s.platform} />
-                <span className="font-mono-tabular">{Math.round((s.views / totalShare) * 100)}%</span>
-              </span>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
       {/* Tabs */}
       <div className="flex gap-1.5 border-b border-[rgba(64,68,87,0.08)]" role="tablist">
         {(["all", ...platformsShown] as Tab[]).map((t) => {
@@ -269,6 +221,66 @@ export function MetricsDashboardView() {
           );
         })}
       </div>
+
+      {/* Summary tiles */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {activeTiles.map((tile) => {
+          const partial =
+            tab === "all" &&
+            tile.key !== "videosLive" &&
+            tile.platforms.length > 0 &&
+            tile.platforms.length < platformsShown.length;
+          return (
+            <div key={tile.key} className="aero-card rounded-[14px] p-4">
+              <div className="text-[12px] text-[#8c92a8]">
+                {TILE_LABELS[tile.key]}
+                {partial ? ` · ${platformList(tile.platforms)}` : ""}
+              </div>
+              <div className="mt-1 font-mono-tabular text-[24px] font-medium text-[#34384a]">{fmt(tile.lifetime)}</div>
+              <div className="mt-1 text-[11px] text-[#8c92a8]">
+                {tile.key === "videosLive" ? (
+                  tab === "all" ? "Across connected platforms" : `On ${PLATFORM_IDENTITY[tab].label}`
+                ) : tile.last28 !== null ? (
+                  <>
+                    Last 28 days: {fmt(tile.last28)}
+                    {tile.prev28 !== null ? (
+                      <span className={tile.last28 >= tile.prev28 ? "text-[#237859]" : "text-[#b83c44]"}>
+                        {" "}
+                        ({change(tile.last28, tile.prev28)})
+                      </span>
+                    ) : null}
+                  </>
+                ) : (
+                  "Trends appear after a few days of data"
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Share of views (All tab only) */}
+      {tab === "all" && totalShare > 0 ? (
+        <div className="aero-card rounded-[14px] p-4">
+          <div className="text-[12px] text-[#8c92a8]">Share of views</div>
+          <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-[#e6eaf4]" aria-hidden>
+            {data.shareOfViews.map((s) => (
+              <i
+                key={s.platform}
+                style={{ width: `${(s.views / totalShare) * 100}%`, background: PLATFORM_IDENTITY[s.platform].color }}
+              />
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-3 text-[12px] text-[#646a82]">
+            {data.shareOfViews.map((s) => (
+              <span key={s.platform} className="inline-flex items-center gap-1">
+                <PlatformBadge platform={s.platform} />
+                <span className="font-mono-tabular">{Math.round((s.views / totalShare) * 100)}%</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {/* Video table */}
       <div key={tab} className="tab-enter aero-card overflow-x-auto rounded-[14px]">

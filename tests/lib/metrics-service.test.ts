@@ -133,4 +133,28 @@ describe("metrics service", () => {
     expect(history.latest?.views).toBe(10);
     expect(history.days).toHaveLength(1);
   });
+
+  it("populates per-platform tiles so switching tabs shows only that platform's numbers", async () => {
+    setupSeededStore();
+    await refreshMetrics(
+      stubs({
+        youtube: { video: { views: 100, likes: 10, comments: 2 }, account: { lifetime: { views: 500, likes: 50, comments: 5 }, last28: { views: 80 }, prev28: { views: 40 } } },
+        instagram: { video: { views: 20, likes: 4, comments: 1 }, account: { lifetime: { views: 20, likes: 4, comments: 1 } } },
+        facebook: { video: { likes: 3, comments: 0 }, account: { lifetime: {} } },
+      }),
+    );
+    const dash = await getMetricsDashboard();
+    const yt = dash.tilesByPlatform.youtube!;
+    expect(yt.find((t) => t.key === "views")).toMatchObject({ lifetime: 500, last28: 80, prev28: 40 });
+    expect(yt.find((t) => t.key === "likes")?.lifetime).toBe(50);
+    expect(yt.find((t) => t.key === "videosLive")?.lifetime).toBe(1);
+
+    const ig = dash.tilesByPlatform.instagram!;
+    expect(ig.find((t) => t.key === "views")).toMatchObject({ lifetime: 20, last28: null, prev28: null });
+    expect(ig.find((t) => t.key === "likes")?.lifetime).toBe(4);
+
+    const fb = dash.tilesByPlatform.facebook!;
+    expect(fb.find((t) => t.key === "views")?.lifetime).toBeNull();
+    expect(fb.find((t) => t.key === "likes")?.lifetime).toBe(3);
+  });
 });

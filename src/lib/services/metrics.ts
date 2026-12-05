@@ -22,18 +22,22 @@ const TILE_KEYS: TileKey[] = ["views", "likes", "comments"];
 /** shortcut: "all time" charts cover 5 years; raise this or archive if older history matters. */
 const SNAPSHOT_RETENTION_DAYS = 5 * 365;
 
+export interface MetricsTile {
+  key: TileKey | "videosLive";
+  lifetime: number | null;
+  last28: number | null;
+  prev28: number | null;
+  /** Platforms whose numbers are in this tile. */
+  platforms: Platform[];
+}
+
 export interface MetricsDashboard {
   generatedAt: string;
   /** When the newest stored numbers were fetched from the platforms; null before the first refresh. */
   updatedAt: string | null;
-  tiles: Array<{
-    key: TileKey | "videosLive";
-    lifetime: number | null;
-    last28: number | null;
-    prev28: number | null;
-    /** Platforms whose numbers are in this tile. */
-    platforms: Platform[];
-  }>;
+  tiles: MetricsTile[];
+  /** Per-platform summary tiles so switching tabs updates the top numbers too. */
+  tilesByPlatform: Partial<Record<Platform, MetricsTile[]>>;
   shareOfViews: Array<{ platform: Platform; views: number }>;
   rows: Array<{
     key: string;
@@ -152,25 +156,30 @@ export async function getMetricsDashboard(now: Date = new Date()): Promise<Metri
   const accountSnaps = allSnaps.filter((r) => r.subject === ACCOUNT);
 
   // Tiles: whole-account numbers per connected platform.
-  const tiles: MetricsDashboard["tiles"] = TILE_KEYS.map((key) => {
-    const tile = { key, lifetime: null as number | null, last28: null as number | null, prev28: null as number | null, platforms: [] as Platform[] };
-    for (const platform of accounts.keys()) {
-      const lifetime = latestBy.get(`${platform}|${ACCOUNT}`)?.[key];
-      if (lifetime === undefined) continue;
-      tile.platforms.push(platform);
-      tile.lifetime = (tile.lifetime ?? 0) + lifetime;
+  const tileValueFor = (platform: Platform, key: TileKey) => {
+    const lifetime = latestBy.get(`${platform}|${ACCOUNT}`)?.[key];
+    if (lifetime === undefined) return null;
+    let last = latestBy.get(`${platform}|${ACCOUNT_LAST28}`)?.[key];
+    let prev = latestBy.get(`${platform}|${ACCOUNT_PREV28}`)?.[key];
+    if (last === undefined) {
+      // Fall back to our own daily history once it spans 28+ days.
+      const snaps = accountSnaps.filter((s) => s.platform === platform);
+      const [a, b, c] = [today, addDays(today, -28), addDays(today, -56)].map((d) => snapshotNear(snaps, d)?.[key]);
+      if (a !== undefined && b !== undefined) last = a - b;
+      if (b !== undefined && c !== undefined) prev = b - c;
+    }
+    return { lifetime, last28: last ?? null, prev28: prev ?? null };
+  };
 
-      let last = latestBy.get(`${platform}|${ACCOUNT_LAST28}`)?.[key];
-      let prev = latestBy.get(`${platform}|${ACCOUNT_PREV28}`)?.[key];
-      if (last === undefined) {
-        // Fall back to our own daily history once it spans 28+ days.
-        const snaps = accountSnaps.filter((s) => s.platform === platform);
-        const [a, b, c] = [today, addDays(today, -28), addDays(today, -56)].map((d) => snapshotNear(snaps, d)?.[key]);
-        if (a !== undefined && b !== undefined) last = a - b;
-        if (b !== undefined && c !== undefined) prev = b - c;
-      }
-      if (last !== undefined) tile.last28 = (tile.last28 ?? 0) + last;
-      if (prev !== undefined) tile.prev28 = (tile.prev28 ?? 0) + prev;
+  const tiles: MetricsTile[] = TILE_KEYS.map((key) => {
+    const tile: MetricsTile = { key, lifetime: null, last28: null, prev28: null, platforms: [] };
+    for (const platform of accounts.keys()) {
+      const val = tileValueFor(platform, key);
+      if (!val) continue;
+      tile.platforms.push(platform);
+      tile.lifetime = (tile.lifetime ?? 0) + val.lifetime;
+      if (val.last28 !== null) tile.last28 = (tile.last28 ?? 0) + val.last28;
+      if (val.prev28 !== null) tile.prev28 = (tile.prev28 ?? 0) + val.prev28;
     }
     return tile;
   });
@@ -248,11 +257,30 @@ export async function getMetricsDashboard(now: Date = new Date()): Promise<Metri
     .filter((s) => s.views > 0)
     .sort((a, b) => b.views - a.views);
 
+  const tilesByPlatform: MetricsDashboard["tilesByPlatform"] = {};
+  for (const platform of new Set<Platform>([...accounts.keys(), ...liveByPlatform.keys()])) {
+    const platformTiles: MetricsTile[] = TILE_KEYS.map((key) => {
+      const val = tileValueFor(platform, key);
+      return val
+        ? { key, lifetime: val.lifetime, last28: val.last28, prev28: val.prev28, platforms: [platform] }
+        : { key, lifetime: null, last28: null, prev28: null, platforms: [] };
+    });
+    platformTiles.push({
+      key: "videosLive",
+      lifetime: liveByPlatform.get(platform) ?? 0,
+      last28: null,
+      prev28: null,
+      platforms: liveByPlatform.has(platform) ? [platform] : [],
+    });
+    tilesByPlatform[platform] = platformTiles;
+  }
+
   const newest = Math.max(0, ...latestRows.map((r) => r.fetchedAt.getTime()));
   return {
     generatedAt: now.toISOString(),
     updatedAt: newest > 0 ? new Date(newest).toISOString() : null,
     tiles,
+    tilesByPlatform,
     shareOfViews,
     rows,
     hasTrend: tiles.some((t) => t.last28 !== null),
