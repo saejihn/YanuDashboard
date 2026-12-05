@@ -7,7 +7,7 @@ export const PLATFORM_IDENTITY: Record<
 > = {
   youtube: { label: "YouTube", color: "#FF0000", Icon: Youtube },
   facebook: { label: "Facebook", color: "#1877F2", Icon: Facebook },
-  instagram: { label: "Instagram", color: "#F56040", Icon: Instagram },
+  instagram: { label: "Instagram", color: "#E1306C", Icon: Instagram },
   tiktok: { label: "TikTok", color: "#25F4EE", Icon: Music2 },
 };
 
