@@ -18,7 +18,8 @@ export type PostStatus =
   | "publishing"
   | "published"
   | "partial_failure"
-  | "failed";
+  | "failed"
+  | "removed";
 export type TargetStatus =
   | "pending"
   | "scheduled"
@@ -26,7 +27,10 @@ export type TargetStatus =
   | "processing"
   | "published"
   | "inbox_draft"
-  | "failed";
+  | "failed"
+  | "removed";
+
+export type FirstCommentStatus = "none" | "pending" | "posting" | "posted" | "failed";
 
 export interface PlatformAccountRecord {
   id: string;
@@ -97,6 +101,11 @@ export interface PostTargetRecord {
   errorMessage: string | null;
   scheduledAt: Date | null;
   publishedAt: Date | null;
+  removedAt: Date | null;
+  checkedAt: Date | null;
+  firstCommentStatus: FirstCommentStatus;
+  firstCommentId: string | null;
+  firstCommentError: string | null;
   updatedAt: Date;
 }
 
@@ -109,6 +118,7 @@ export interface PostRecord {
   platformOverrides: Record<string, Record<string, unknown>>;
   source: PostSource;
   status: PostStatus;
+  firstComment: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -126,6 +136,7 @@ export interface CreatePostInput {
   platformOverrides: Record<string, Record<string, unknown>>;
   source: PostSource;
   status: PostStatus;
+  firstComment?: string;
 }
 
 export interface CreatePostTargetInput {
@@ -136,6 +147,7 @@ export interface CreatePostTargetInput {
   remoteUrl: string | null;
   errorMessage: string | null;
   scheduledAt?: Date | null;
+  firstCommentStatus?: FirstCommentStatus;
 }
 
 export interface UpdatePostTargetPatch {
@@ -145,6 +157,60 @@ export interface UpdatePostTargetPatch {
   errorMessage?: string | null;
   scheduledAt?: Date | null;
   publishedAt?: Date | null;
+  removedAt?: Date | null;
+  checkedAt?: Date | null;
+  firstCommentStatus?: FirstCommentStatus;
+  firstCommentId?: string | null;
+  firstCommentError?: string | null;
+}
+
+export interface TrackedVideoInput {
+  platform: Platform;
+  remotePostId: string;
+  title: string;
+  caption: string;
+  remoteUrl: string;
+  thumbnailUrl: string | null;
+  publishedAt: Date;
+}
+
+export interface TrackedVideoRecord extends TrackedVideoInput {
+  id: string;
+  status: "live" | "removed";
+  removedAt: Date | null;
+  checkedAt: Date | null;
+}
+
+export interface TrackedVideoPatch {
+  status?: "live" | "removed";
+  removedAt?: Date | null;
+  checkedAt?: Date | null;
+}
+
+/** undefined = the platform did not provide this metric. */
+export interface MetricValues {
+  views?: number;
+  likes?: number;
+  comments?: number;
+  shares?: number;
+  saves?: number;
+  reach?: number;
+}
+
+export const METRIC_KEYS = ["views", "likes", "comments", "shares", "saves", "reach"] as const;
+
+/** subject is a remote post id, or "account" for account-level totals. */
+export interface MetricRow extends MetricValues {
+  platform: Platform;
+  subject: string;
+  fetchedAt: Date;
+}
+
+export interface MetricSnapshotRow extends MetricValues {
+  platform: Platform;
+  subject: string;
+  /** YYYY-MM-DD in Asia/Manila */
+  day: string;
 }
 
 export interface ApiKeyRecord {
@@ -189,6 +255,20 @@ export interface YanuStore {
     patch: UpdatePostTargetPatch,
   ): Promise<PostTargetRecord | null>;
   listDueScheduledTargets(now?: Date): Promise<PostTargetRecord[]>;
+  /** pending|failed -> posting; true only for the caller that changed it. */
+  claimFirstComment(targetId: string): Promise<boolean>;
+  updatePost(id: string, patch: { title?: string; description?: string }): Promise<void>;
+
+  upsertTrackedVideos(videos: TrackedVideoInput[]): Promise<void>;
+  listTrackedVideos(opts?: { platform?: Platform; includeRemoved?: boolean }): Promise<TrackedVideoRecord[]>;
+  updateTrackedVideo(platform: Platform, remotePostId: string, patch: TrackedVideoPatch): Promise<void>;
+  clearRemoved(): Promise<{ posts: number; trackedVideos: number }>;
+
+  upsertLatestMetrics(rows: MetricRow[]): Promise<void>;
+  listLatestMetrics(): Promise<MetricRow[]>;
+  upsertMetricSnapshots(rows: MetricSnapshotRow[]): Promise<void>;
+  listMetricSnapshots(sinceDay: string): Promise<MetricSnapshotRow[]>;
+  pruneMetricSnapshots(beforeDay: string): Promise<number>;
 
   createApiKey(input: CreateApiKeyInput): Promise<ApiKeyRecord>;
   listApiKeys(): Promise<ApiKeyRecord[]>;

@@ -3,6 +3,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -73,6 +74,7 @@ export const posts = pgTable("posts", {
     .default({}),
   source: text("source").notNull().default("web"),
   status: text("status").notNull().default("draft"),
+  firstComment: text("first_comment").notNull().default(""),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -97,6 +99,11 @@ export const postTargets = pgTable("post_targets", {
   errorMessage: text("error_message"),
   scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
   publishedAt: timestamp("published_at", { withTimezone: true }),
+  removedAt: timestamp("removed_at", { withTimezone: true }),
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
+  firstCommentStatus: text("first_comment_status").notNull().default("none"),
+  firstCommentId: text("first_comment_id"),
+  firstCommentError: text("first_comment_error"),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -114,3 +121,52 @@ export const apiKeys = pgTable("api_keys", {
     .notNull()
     .defaultNow(),
 });
+
+export const trackedVideos = pgTable(
+  "tracked_videos",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    platform: text("platform").notNull(),
+    remotePostId: text("remote_post_id").notNull(),
+    title: text("title").notNull().default(""),
+    caption: text("caption").notNull().default(""),
+    remoteUrl: text("remote_url").notNull().default(""),
+    thumbnailUrl: text("thumbnail_url"),
+    publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
+    status: text("status").notNull().default("live"),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("tracked_videos_platform_remote_idx").on(t.platform, t.remotePostId)],
+);
+
+const metricColumns = {
+  views: bigint("views", { mode: "number" }),
+  likes: bigint("likes", { mode: "number" }),
+  comments: bigint("comments", { mode: "number" }),
+  shares: bigint("shares", { mode: "number" }),
+  saves: bigint("saves", { mode: "number" }),
+  reach: bigint("reach", { mode: "number" }),
+};
+
+export const metricLatest = pgTable(
+  "metric_latest",
+  {
+    platform: text("platform").notNull(),
+    subject: text("subject").notNull(),
+    ...metricColumns,
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.platform, t.subject] })],
+);
+
+export const metricSnapshots = pgTable(
+  "metric_snapshots",
+  {
+    platform: text("platform").notNull(),
+    subject: text("subject").notNull(),
+    day: text("day").notNull(),
+    ...metricColumns,
+  },
+  (t) => [primaryKey({ columns: [t.platform, t.subject, t.day] })],
+);
