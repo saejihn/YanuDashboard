@@ -18,6 +18,10 @@ const ACCOUNT_PREV28 = "account:prev28";
 type TileKey = "views" | "likes" | "comments";
 const TILE_KEYS: TileKey[] = ["views", "likes", "comments"];
 
+
+/** shortcut: "all time" charts cover 5 years; raise this or archive if older history matters. */
+const SNAPSHOT_RETENTION_DAYS = 5 * 365;
+
 export interface MetricsDashboard {
   generatedAt: string;
   /** When the newest stored numbers were fetched from the platforms; null before the first refresh. */
@@ -125,7 +129,8 @@ export async function refreshMetrics(
 
   await store.upsertLatestMetrics(latest);
   await store.upsertMetricSnapshots(snapshots);
-  await store.pruneMetricSnapshots(addDays(today, -90));
+  // Videos chart all-time history, so keep snapshots for years (a few MB per year).
+  await store.pruneMetricSnapshots(addDays(today, -SNAPSHOT_RETENTION_DAYS));
   return { refreshed, skipped: false };
 }
 
@@ -264,7 +269,7 @@ export async function getVideoMetricsHistory(
   const latestRow = (await store.listLatestMetrics()).find(
     (r) => r.platform === platform && r.subject === remotePostId,
   );
-  const days = (await store.listMetricSnapshots(addDays(manilaDay(now), -28)))
+  const days = (await store.listMetricSnapshots(addDays(manilaDay(now), -SNAPSHOT_RETENTION_DAYS)))
     .filter((r) => r.platform === platform && r.subject === remotePostId)
     .sort((a, b) => a.day.localeCompare(b.day));
   return { latest: latestRow ? valuesOf(latestRow) : null, days };

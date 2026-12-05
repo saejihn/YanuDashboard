@@ -18,9 +18,24 @@ const SHOWN: Array<{ key: keyof MetricValues; label: string }> = [
 const shortDay = (day: string) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
-/** Daily views for one video: gain over the period, per-day average, and a labelled chart with per-day hover. */
-function ViewsTrend({ days, color }: { days: MetricSnapshotRow[]; color: string }) {
-  const points = days.filter((d): d is MetricSnapshotRow & { views: number } => typeof d.views === "number");
+/** Manila calendar day → a timestamp at Manila noon, for spacing points by date. */
+const dayTime = (day: string) => Date.parse(`${day}T12:00:00+08:00`);
+const shortTime = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+
+type Point = { t: number; views: number; label: string; estimated?: boolean };
+
+/**
+ * All-time views for one video: from the publish date (0 views) to today, spaced by date.
+ * Days before daily tracking began have no data, so that stretch is dashed.
+ */
+function ViewsTrend({ days, color, publishedAt }: { days: MetricSnapshotRow[]; color: string; publishedAt: string | null }) {
+  const daily: Point[] = days
+    .filter((d): d is MetricSnapshotRow & { views: number } => typeof d.views === "number")
+    .map((d) => ({ t: dayTime(d.day), views: d.views, label: shortDay(d.day) }));
+  const pubT = publishedAt ? Date.parse(publishedAt) : NaN;
+  const hasPublish = Number.isFinite(pubT) && daily.length > 0 && pubT < daily[0].t;
+  const points: Point[] = hasPublish ? [{ t: pubT, views: 0, label: `Published ${shortTime(pubT)}`, estimated: true }, ...daily] : daily;
+
   if (points.length === 0) return null;
   if (points.length === 1) {
     return (
@@ -33,29 +48,31 @@ function ViewsTrend({ days, color }: { days: MetricSnapshotRow[]; color: string 
   const first = points[0];
   const last = points[points.length - 1];
   const gain = last.views - first.views;
-  const pct = first.views > 0 ? Math.round((gain / first.views) * 100) : null;
-  const perDay = Math.round(gain / (points.length - 1));
-  const min = Math.min(...points.map((p) => p.views));
+  const spanDays = Math.max(1, Math.round((last.t - first.t) / 86_400_000));
+  const perDay = Math.round(gain / spanDays);
   const max = Math.max(...points.map((p) => p.views));
+  const min = Math.min(...points.map((p) => p.views));
   const span = max - min || 1;
   const W = 300;
   const H = 56;
-  const x = (i: number) => (i / (points.length - 1)) * W;
+  const x = (t: number) => ((t - first.t) / (last.t - first.t || 1)) * W;
   const y = (v: number) => H - 4 - ((v - min) / span) * (H - 8);
-  const line = points.map((p, i) => `${x(i)},${y(p.views)}`).join(" ");
+  const coords = points.map((p) => `${x(p.t)},${y(p.views)}`);
+  const measured = (hasPublish ? coords.slice(1) : coords).join(" ");
   const sign = (n: number) => (n > 0 ? "+" : "");
+  const trackedFrom = hasPublish ? points[1] : null;
 
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-        <span className="font-medium text-[#34384a]">Views, last {points.length} days</span>
+        <span className="font-medium text-[#34384a]">Views, all time</span>
         <span className="font-mono-tabular text-[#646a82]">
           <span className={gain > 0 ? "text-[#237859]" : gain < 0 ? "text-[#b83c44]" : ""}>
             {sign(gain)}
             {fmt.format(gain)}
-            {pct !== null ? ` (${sign(pct)}${pct}%)` : ""}
           </span>{" "}
-          since {shortDay(first.day)} · ~{fmt.format(perDay)}/day
+          since {hasPublish ? "publishing" : first.label} · ~{fmt.format(perDay)}/day over {spanDays}{" "}
+          {spanDays === 1 ? "day" : "days"}
         </span>
       </div>
       <div className="flex gap-2">
@@ -69,38 +86,55 @@ function ViewsTrend({ days, color }: { days: MetricSnapshotRow[]; color: string 
             preserveAspectRatio="none"
             className="block h-14 w-full"
             role="img"
-            aria-label={`Views went from ${fmt.format(first.views)} on ${shortDay(first.day)} to ${fmt.format(last.views)} on ${shortDay(last.day)}`}
+            aria-label={`Views went from ${fmt.format(first.views)} (${first.label}) to ${fmt.format(last.views)} (${last.label})`}
           >
-            <polygon points={`0,${H} ${line} ${W},${H}`} fill={color} fillOpacity="0.12" />
-            <polyline
-              points={line}
-              fill="none"
-              stroke={color}
-              strokeWidth="2"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-            />
+            <polygon points={`0,${H} ${coords.join(" ")} ${W},${H}`} fill={color} fillOpacity="0.12" />
+            {hasPublish ? (
+              <polyline
+                points={coords.slice(0, 2).join(" ")}
+                fill="none"
+                stroke={color}
+                strokeOpacity="0.6"
+                strokeWidth="1.5"
+                strokeDasharray="4 3"
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
+            {coords.length - (hasPublish ? 1 : 0) >= 2 ? (
+              <polyline
+                points={measured}
+                fill="none"
+                stroke={color}
+                strokeWidth="2"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
             {points.map((p, i) => {
+              // Hover band: halfway to each neighbour.
+              const left = i === 0 ? 0 : (x(points[i - 1].t) + x(p.t)) / 2;
+              const right = i === points.length - 1 ? W : (x(p.t) + x(points[i + 1].t)) / 2;
               const prev = points[i - 1];
-              const slot = W / (points.length - 1);
+              const tip = p.estimated
+                ? `${p.label}: 0 views`
+                : `${p.label}: ${fmt.format(p.views)} views${prev && !prev.estimated ? ` (${sign(p.views - prev.views)}${fmt.format(p.views - prev.views)} since ${prev.label})` : ""}`;
               return (
-                <rect key={p.day} x={x(i) - slot / 2} y={0} width={slot} height={H} fill="transparent">
-                  <title>
-                    {`${shortDay(p.day)}: ${fmt.format(p.views)} views${prev ? ` (${sign(p.views - prev.views)}${fmt.format(p.views - prev.views)} that day)` : ""}`}
-                  </title>
+                <rect key={`${p.t}`} x={left} y={0} width={Math.max(0, right - left)} height={H} fill="transparent">
+                  <title>{tip}</title>
                 </rect>
               );
             })}
           </svg>
-          {/* Today's point, drawn in HTML so it stays round when the chart stretches */}
+          {/* Today's point, in HTML so it stays round when the chart stretches */}
           <span
             aria-hidden
             className="pointer-events-none absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-[var(--bg-card)]"
             style={{ left: "100%", top: `${(y(last.views) / H) * 100}%`, backgroundColor: color }}
           />
-          <div className="mt-0.5 flex justify-between font-mono-tabular text-[10px] text-[#8c92a8]">
-            <span>{shortDay(first.day)}</span>
-            <span>{shortDay(last.day)}</span>
+          <div className="mt-0.5 flex justify-between gap-2 font-mono-tabular text-[10px] text-[#8c92a8]">
+            <span>{hasPublish ? `Published ${shortTime(first.t)}` : first.label}</span>
+            {trackedFrom ? <span>daily data from {trackedFrom.label}</span> : null}
+            <span>{last.label}</span>
           </div>
         </div>
       </div>
@@ -109,7 +143,11 @@ function ViewsTrend({ days, color }: { days: MetricSnapshotRow[]; color: string 
 }
 
 /** Latest numbers per platform for one video, with a labelled views trend once there are 2+ days. */
-export function VideoMetricsStrip({ videos }: { videos: Array<{ platform: Platform; remotePostId: string }> }) {
+export function VideoMetricsStrip({
+  videos,
+}: {
+  videos: Array<{ platform: Platform; remotePostId: string; publishedAt?: string | null }>;
+}) {
   const [history, setHistory] = useState<Partial<Record<Platform, History>>>({});
   const key = videos.map((v) => `${v.platform}:${v.remotePostId}`).join("|");
 
@@ -149,7 +187,7 @@ export function VideoMetricsStrip({ videos }: { videos: Array<{ platform: Platfo
                 </span>
               ))}
             </div>
-            <ViewsTrend days={h.days} color={PLATFORM_IDENTITY[v.platform].color} />
+            <ViewsTrend days={h.days} color={PLATFORM_IDENTITY[v.platform].color} publishedAt={v.publishedAt ?? null} />
           </div>
         );
       })}

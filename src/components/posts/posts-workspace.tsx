@@ -29,6 +29,7 @@ interface PostTargetView {
   status: string;
   errorMessage: string | null;
   scheduledAt?: string | null;
+  publishedAt?: string | null;
   removedAt?: string | null;
   firstCommentStatus?: "none" | "pending" | "posting" | "posted" | "failed";
   firstCommentError?: string | null;
@@ -534,8 +535,18 @@ export function PostsWorkspace() {
                 selected.kind === "studio"
                   ? selected.post.targets
                       .filter((t) => t.remotePostId && t.platform !== "tiktok")
-                      .map((t) => ({ platform: t.platform, remotePostId: t.remotePostId! }))
-                  : [{ platform: selected.post.platform, remotePostId: selected.post.remotePostId }]
+                      .map((t) => ({
+                        platform: t.platform,
+                        remotePostId: t.remotePostId!,
+                        publishedAt: t.publishedAt ?? selected.post.createdAt,
+                      }))
+                  : [
+                      {
+                        platform: selected.post.platform,
+                        remotePostId: selected.post.remotePostId,
+                        publishedAt: selected.post.publishedAt,
+                      },
+                    ]
               }
             />
 
