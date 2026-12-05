@@ -5,7 +5,6 @@ import {
   graphErrorText,
   graphFetch,
   isNotFound,
-  isPermissionError,
   pickMetrics,
   sumInsights,
 } from "./meta-graph";
@@ -14,8 +13,6 @@ import type { MediaAssetRecord, MetricValues, PlatformAccountRecord } from "@/li
 import { truncateText, type FormattedPlatformPost } from "./formatter";
 import { mapLimit } from "@/lib/concurrency";
 
-/** Per-video metric calls in flight at once; keeps well inside Meta's rate limits. */
-const META_METRICS_CONCURRENCY = 6;
 import type {
   AccountMetrics,
   BoundAccountOption,
@@ -28,6 +25,8 @@ import type {
   RemotePost,
 } from "./types";
 
+/** Per-video metric calls in flight at once; keeps well inside Meta's rate limits. */
+const META_METRICS_CONCURRENCY = 6;
 const GRAPH_BASE = "https://graph.facebook.com/v23.0";
 const FB_SCOPES = [
   "pages_show_list",
