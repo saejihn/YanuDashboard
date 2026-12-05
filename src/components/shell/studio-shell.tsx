@@ -36,6 +36,7 @@ export interface PlatformSummary {
     accountExternalId?: string;
     displayName: string;
     handle: string;
+    avatarUrl?: string | null;
     status: string;
     tokenExpiresAt: string | null;
     availableAccounts?: BoundAccountOption[];
@@ -76,6 +77,7 @@ export function StudioShell({
   const [demoMode, setDemoMode] = useState(false);
   const [todayLabel, setTodayLabel] = useState("");
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [brokenAvatars, setBrokenAvatars] = useState<string[]>([]);
 
   useEffect(() => {
     setTodayLabel(formatHeaderDate());
@@ -119,6 +121,10 @@ export function StudioShell({
     platforms.find((p) => p.connected && p.account?.handle)?.account?.handle ??
     "@yanustudio";
   const connectedCount = platforms.filter((p) => p.connected).length;
+  // YouTube first: its picture links are stable; Meta's signed links expire.
+  const avatar = (["youtube", "instagram", "facebook", "tiktok"] as Platform[])
+    .map((platform) => platforms.find((x) => x.platform === platform && x.connected)?.account)
+    .flatMap((a) => (a?.avatarUrl && !brokenAvatars.includes(a.avatarUrl) ? [{ url: a.avatarUrl, name: a.displayName }] : []))[0];
 
   return (
     <div className="flex min-h-screen flex-col text-[#34384a]">
@@ -174,9 +180,19 @@ export function StudioShell({
           <Link
             href="/"
             title="YanuDashboard"
-            className="hidden h-12 w-12 items-center justify-center rounded-full border border-white/80 bg-[#f9fafd] text-[15px] font-semibold md:flex text-[#34384a] transition-colors duration-150 hover:bg-white"
+            className="hidden h-12 w-12 items-center justify-center overflow-hidden rounded-full border border-white/80 bg-[#f9fafd] text-[15px] font-semibold md:flex text-[#34384a] transition-colors duration-150 hover:bg-white"
           >
-            Y
+            {avatar ? (
+              <img
+                src={avatar.url}
+                alt={avatar.name}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+                onError={() => setBrokenAvatars((prev) => [...prev, avatar.url])}
+              />
+            ) : (
+              "Y"
+            )}
           </Link>
 
           {/* Center icon navigation */}
