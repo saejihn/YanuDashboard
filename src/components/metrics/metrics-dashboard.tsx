@@ -260,7 +260,7 @@ export function MetricsDashboardView() {
       </div>
 
       {/* Video table */}
-      <div className="aero-card overflow-x-auto rounded-[14px]">
+      <div key={tab} className="tab-enter aero-card overflow-x-auto rounded-[14px]">
         {rows.length === 0 ? (
           <div className="p-6 text-center text-[13px] text-[#8c92a8]">No videos yet.</div>
         ) : (

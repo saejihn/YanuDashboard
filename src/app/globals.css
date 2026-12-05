@@ -358,14 +358,68 @@ select:focus-visible {
 @keyframes fadeRise {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(18px) scale(0.985);
+    filter: blur(3px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
+    filter: none;
   }
 }
 
+/* Page switch: a clear rise-and-settle */
 .studio-enter {
-  animation: fadeRise 280ms var(--ease-studio) both;
+  animation: fadeRise 460ms var(--ease-studio) both;
+}
+
+/* In-page tab switch (Metrics tabs) */
+.tab-enter {
+  animation: fadeRise 320ms var(--ease-studio) both;
+}
+
+/* Sidebar icons: lift on hover, press on click */
+.rail-btn {
+  transition: transform 180ms var(--ease-studio), background-color 150ms var(--ease-studio), color 150ms var(--ease-studio), box-shadow 180ms var(--ease-studio);
+}
+.rail-btn:hover {
+  transform: translateY(-2px) scale(1.1);
+  box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.35);
+}
+.rail-btn:active {
+  transform: scale(0.94);
+}
+.rail-btn svg {
+  transition: transform 220ms var(--ease-studio);
+}
+.rail-btn:hover svg {
+  transform: rotate(-6deg);
+}
+
+/* Top-strip handle: fade in, hold, fade out over one cycle (HANDLE_CYCLE_MS) */
+@keyframes handleCycle {
+  0% { opacity: 0; transform: translateY(6px); filter: blur(2px); }
+  12% { opacity: 1; transform: none; filter: none; }
+  86% { opacity: 1; transform: none; filter: none; }
+  100% { opacity: 0; transform: translateY(-6px); filter: blur(2px); }
+}
+.handle-cycle {
+  animation: handleCycle 3200ms var(--ease-studio) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-enter,
+  .tab-enter,
+  .handle-cycle {
+    animation: none;
+  }
+  .rail-btn,
+  .rail-btn svg {
+    transition: none;
+  }
+  .rail-btn:hover,
+  .rail-btn:hover svg,
+  .rail-btn:active {
+    transform: none;
+  }
 }
