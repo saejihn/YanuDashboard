@@ -10,7 +10,7 @@ import type { MetricValues, Platform } from "@/lib/store/types";
 import { PLATFORM_IDENTITY, PlatformBadge } from "@/components/ui/platform-badge";
 import { Pagination } from "@/components/ui/pagination";
 import { paginate } from "@/lib/ui/pagination";
-import { inPublishedRange, type DateRange } from "@/lib/ui/date-range";
+import { inPublishedRange, rangeTotals, type DateRange } from "@/lib/ui/date-range";
 
 const PAGE_SIZE = 6;
 /** Roughly how long a background platform refresh takes. */
@@ -135,6 +135,7 @@ export function MetricsDashboardView() {
       if (!cell || cell.status === "removed") return -1;
       return cell.metrics[key ?? "views"] ?? -1;
     };
+    if (sortBy === "date") return [...visible].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
     return [...visible].sort((a, b) => value(b) - value(a));
   }, [data, tab, sortBy, range]);
 
@@ -175,7 +176,19 @@ export function MetricsDashboardView() {
           { key: "comments", lifetime: null, last28: null, prev28: null, platforms: [] },
           { key: "videosLive", lifetime: 0, last28: null, prev28: null, platforms: [] },
         ]);
-  const totalShare = data.shareOfViews.reduce((a, s) => a + s.views, 0);
+  // With a date range, the top numbers add up only the videos published in it.
+  const ranged = range.preset === "all" ? null : rangeTotals(rows, tab);
+  const shownTiles = ranged
+    ? activeTiles.map((tile) => ({
+        ...tile,
+        lifetime: tile.key === "videosLive" ? ranged.videosLive : ranged[tile.key as "views" | "likes" | "comments"],
+        last28: null,
+        prev28: null,
+        platforms: [],
+      }))
+    : activeTiles;
+  const shareOfViews = ranged ? ranged.share : data.shareOfViews;
+  const totalShare = shareOfViews.reduce((a, s) => a + s.views, 0);
   const paged = paginate(rows, pageNum, PAGE_SIZE);
 
   return (
@@ -230,67 +243,7 @@ export function MetricsDashboardView() {
         })}
       </div>
 
-      {/* Summary tiles */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {activeTiles.map((tile) => {
-          const partial =
-            tab === "all" &&
-            tile.key !== "videosLive" &&
-            tile.platforms.length > 0 &&
-            tile.platforms.length < platformsShown.length;
-          return (
-            <div key={tile.key} className="aero-card rounded-[14px] p-4">
-              <div className="text-[12px] text-[#8c92a8]">
-                {TILE_LABELS[tile.key]}
-                {partial ? ` · ${platformList(tile.platforms)}` : ""}
-              </div>
-              <div className="mt-1 font-mono-tabular text-[24px] font-medium text-[#34384a]">{fmt(tile.lifetime)}</div>
-              <div className="mt-1 text-[11px] text-[#8c92a8]">
-                {tile.key === "videosLive" ? (
-                  tab === "all" ? "Across connected platforms" : `On ${PLATFORM_IDENTITY[tab].label}`
-                ) : tile.last28 !== null ? (
-                  <>
-                    Last 28 days: {fmt(tile.last28)}
-                    {tile.prev28 !== null ? (
-                      <span className={tile.last28 >= tile.prev28 ? "text-[#237859]" : "text-[#b83c44]"}>
-                        {" "}
-                        ({change(tile.last28, tile.prev28)})
-                      </span>
-                    ) : null}
-                  </>
-                ) : (
-                  "Trends appear after a few days of data"
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Share of views (All tab only) */}
-      {tab === "all" && totalShare > 0 ? (
-        <div className="aero-card rounded-[14px] p-4">
-          <div className="text-[12px] text-[#8c92a8]">Share of views</div>
-          <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-[#e6eaf4]" aria-hidden>
-            {data.shareOfViews.map((s) => (
-              <i
-                key={s.platform}
-                style={{ width: `${(s.views / totalShare) * 100}%`, background: PLATFORM_IDENTITY[s.platform].color }}
-              />
-            ))}
-          </div>
-          <div className="mt-2 flex flex-wrap gap-3 text-[12px] text-[#646a82]">
-            {data.shareOfViews.map((s) => (
-              <span key={s.platform} className="inline-flex items-center gap-1">
-                <PlatformBadge platform={s.platform} />
-                <span className="font-mono-tabular">{Math.round((s.views / totalShare) * 100)}%</span>
-              </span>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
-      {/* Published-date filter for the table */}
+      {/* Published-date filter: applies to the tiles, share of views and table */}
       <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#646a82]">
         <span className="text-[#8c92a8]">Published</span>
         {(
@@ -340,6 +293,68 @@ export function MetricsDashboardView() {
         </span>
       </div>
 
+      {/* Summary tiles */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {shownTiles.map((tile) => {
+          const partial =
+            tab === "all" &&
+            tile.key !== "videosLive" &&
+            tile.platforms.length > 0 &&
+            tile.platforms.length < platformsShown.length;
+          return (
+            <div key={tile.key} className="aero-card rounded-[14px] p-4">
+              <div className="text-[12px] text-[#8c92a8]">
+                {TILE_LABELS[tile.key]}
+                {partial ? ` · ${platformList(tile.platforms)}` : ""}
+              </div>
+              <div className="mt-1 font-mono-tabular text-[24px] font-medium text-[#34384a]">{fmt(tile.lifetime)}</div>
+              <div className="mt-1 text-[11px] text-[#8c92a8]">
+                {ranged ? (
+                  tile.key === "videosLive" ? "Published in this range" : "On videos published in this range"
+                ) : tile.key === "videosLive" ? (
+                  tab === "all" ? "Across connected platforms" : `On ${PLATFORM_IDENTITY[tab].label}`
+                ) : tile.last28 !== null ? (
+                  <>
+                    Last 28 days: {fmt(tile.last28)}
+                    {tile.prev28 !== null ? (
+                      <span className={tile.last28 >= tile.prev28 ? "text-[#237859]" : "text-[#b83c44]"}>
+                        {" "}
+                        ({change(tile.last28, tile.prev28)})
+                      </span>
+                    ) : null}
+                  </>
+                ) : (
+                  "Trends appear after a few days of data"
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Share of views (All tab only) */}
+      {tab === "all" && totalShare > 0 ? (
+        <div className="aero-card rounded-[14px] p-4">
+          <div className="text-[12px] text-[#8c92a8]">Share of views</div>
+          <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-[#e6eaf4]" aria-hidden>
+            {shareOfViews.map((s) => (
+              <i
+                key={s.platform}
+                style={{ width: `${(s.views / totalShare) * 100}%`, background: PLATFORM_IDENTITY[s.platform].color }}
+              />
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-3 text-[12px] text-[#646a82]">
+            {shareOfViews.map((s) => (
+              <span key={s.platform} className="inline-flex items-center gap-1">
+                <PlatformBadge platform={s.platform} />
+                <span className="font-mono-tabular">{Math.round((s.views / totalShare) * 100)}%</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       {/* Video table */}
       <div key={tab} className="tab-enter aero-card overflow-x-auto rounded-[14px]">
         {rows.length === 0 ? (
@@ -350,7 +365,9 @@ export function MetricsDashboardView() {
           <table className="w-full text-[13px]">
             <thead>
               <tr className="border-b border-[rgba(64,68,87,0.08)] text-left text-[11px] text-[#8c92a8]">
-                <th className="px-4 py-2.5 font-medium">Video</th>
+                <SortHeader id="date" sortBy={sortBy} onSort={setSortBy} align="left">
+                  Video · newest first
+                </SortHeader>
                 {tab === "all"
                   ? platformsShown.map((p) => (
                       <SortHeader key={p} id={p} sortBy={sortBy} onSort={setSortBy}>
@@ -409,7 +426,9 @@ export function MetricsDashboardView() {
       </div>
       <Pagination page={paged} onPage={setPageNum} label="videos" />
       <p className="text-[11px] text-[#8c92a8]">
-        Tiles are channel-wide. Table shows your 50 most recent videos per platform.
+        {range.preset === "all"
+          ? "Tiles are channel-wide. Table shows your 50 most recent videos per platform."
+          : "With a date range, tiles add up the videos in the table published in that range (your 50 most recent per platform)."}
       </p>
     </div>
   );
@@ -420,15 +439,17 @@ function SortHeader({
   sortBy,
   onSort,
   children,
+  align = "right",
 }: {
   id: string;
   sortBy: string;
   onSort: (id: string) => void;
   children: React.ReactNode;
+  align?: "left" | "right";
 }) {
   const active = sortBy === id || (sortBy === `${id}.views` && !id.includes("."));
   return (
-    <th className="px-4 py-2.5 text-right font-medium" aria-sort={active ? "descending" : "none"}>
+    <th className={`px-4 py-2.5 font-medium ${align === "left" ? "text-left" : "text-right"}`} aria-sort={active ? "descending" : "none"}>
       <button type="button" onClick={() => onSort(id)} className="inline-flex items-center gap-1 hover:text-[#646a82]">
         {children}
         {active ? <ArrowDown className="h-3 w-3" strokeWidth={1.75} /> : null}
