@@ -512,6 +512,16 @@ export class LocalDemoStore implements YanuStore {
     }
   }
 
+  async deleteScheduledPost(id: string): Promise<"deleted" | "not_found" | "started"> {
+    const state = this.readState();
+    if (!state.posts.some((p) => p.id === id)) return "not_found";
+    if (state.targets.some((t) => t.postId === id && t.status !== "scheduled")) return "started";
+    state.posts = state.posts.filter((p) => p.id !== id);
+    state.targets = state.targets.filter((t) => t.postId !== id);
+    this.writeState(state);
+    return "deleted";
+  }
+
   async updatePostTarget(
     targetId: string,
     patch: UpdatePostTargetPatch,

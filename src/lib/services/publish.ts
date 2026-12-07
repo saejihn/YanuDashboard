@@ -154,6 +154,26 @@ async function maybeCleanupStagedMedia(
   }
 }
 
+/** Cancels a scheduled post before any platform has started publishing it, and frees its staged video. */
+export async function deleteScheduledPost(
+  postId: string,
+  opts?: { onCleanupMedia?: (storageKey: string) => Promise<void> },
+): Promise<void> {
+  const store = getStore();
+  const post = await store.getPostWithTargets(postId);
+  const outcome = await store.deleteScheduledPost(postId);
+  if (outcome === "not_found") throw new Error("Post not found");
+  if (outcome === "started") throw new Error("This post has already started publishing and can't be deleted here");
+  if (post?.media?.storageKey && !post.media.cleanedUpAt) {
+    try {
+      await (opts?.onCleanupMedia ?? deleteStagedMedia)(post.media.storageKey);
+      await store.markMediaAssetCleanedUp(post.media.id);
+    } catch {
+      // Best-effort: the post is already gone; a leftover staged file only costs storage.
+    }
+  }
+}
+
 export async function createAndStartPublish(
   input: CreatePublishInput,
 ): Promise<PostWithDetails> {

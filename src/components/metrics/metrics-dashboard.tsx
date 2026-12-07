@@ -10,6 +10,7 @@ import type { MetricValues, Platform } from "@/lib/store/types";
 import { PLATFORM_IDENTITY, PlatformBadge } from "@/components/ui/platform-badge";
 import { Pagination } from "@/components/ui/pagination";
 import { paginate } from "@/lib/ui/pagination";
+import { inPublishedRange, type DateRange } from "@/lib/ui/date-range";
 
 const PAGE_SIZE = 6;
 /** Roughly how long a background platform refresh takes. */
@@ -75,6 +76,11 @@ export function MetricsDashboardView() {
   const [tab, setTab] = useState<Tab>("all");
   const [sortBy, setSortByState] = useState<string>("total");
   const [pageNum, setPageNum] = useState(1);
+  const [range, setRangeState] = useState<DateRange>({ preset: "all" });
+  const setRange = (next: DateRange) => {
+    setRangeState(next);
+    setPageNum(1);
+  };
   // A new sort or tab starts from the first page.
   const setSortBy = (key: string) => {
     setSortByState(key);
@@ -119,7 +125,9 @@ export function MetricsDashboardView() {
 
   const rows = useMemo(() => {
     const all = data?.rows ?? [];
-    const visible = tab === "all" ? all : all.filter((r) => r.perPlatform[tab]);
+    const visible = (tab === "all" ? all : all.filter((r) => r.perPlatform[tab])).filter((r) =>
+      inPublishedRange(r.publishedAt, range),
+    );
     const value = (r: Row): number => {
       if (sortBy === "total") return r.totalViews ?? -1;
       const [platform, key] = sortBy.split(".") as [Platform, keyof MetricValues | undefined];
@@ -128,7 +136,7 @@ export function MetricsDashboardView() {
       return cell.metrics[key ?? "views"] ?? -1;
     };
     return [...visible].sort((a, b) => value(b) - value(a));
-  }, [data, tab, sortBy]);
+  }, [data, tab, sortBy, range]);
 
   function openRow(row: Row) {
     if (row.key.startsWith("post:")) {
@@ -282,10 +290,62 @@ export function MetricsDashboardView() {
         </div>
       ) : null}
 
+      {/* Published-date filter for the table */}
+      <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#646a82]">
+        <span className="text-[#8c92a8]">Published</span>
+        {(
+          [
+            ["all", "All time"],
+            ["7", "Last 7 days"],
+            ["30", "Last 30 days"],
+            ["90", "Last 90 days"],
+            ["custom", "Custom"],
+          ] as const
+        ).map(([preset, label]) => (
+          <button
+            key={preset}
+            type="button"
+            aria-pressed={range.preset === preset}
+            onClick={() => setRange(preset === "custom" ? { preset: "custom" } : { preset })}
+            className={`h-7 rounded-[8px] px-2.5 transition-colors duration-150 ${
+              range.preset === preset ? "bg-[var(--accent)] text-[var(--bg-card)]" : "aero-btn-secondary"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+        {range.preset === "custom" ? (
+          <span className="flex items-center gap-1.5">
+            <input
+              type="date"
+              aria-label="From"
+              value={range.from ?? ""}
+              max={range.to}
+              onChange={(e) => setRange({ ...range, from: e.target.value || undefined })}
+              className="h-7 rounded-[8px] border border-[rgba(64,68,87,0.15)] bg-[var(--bg-card)] px-2 text-[12px]"
+            />
+            <span>to</span>
+            <input
+              type="date"
+              aria-label="To"
+              value={range.to ?? ""}
+              min={range.from}
+              onChange={(e) => setRange({ ...range, to: e.target.value || undefined })}
+              className="h-7 rounded-[8px] border border-[rgba(64,68,87,0.15)] bg-[var(--bg-card)] px-2 text-[12px]"
+            />
+          </span>
+        ) : null}
+        <span className="ml-auto text-[#8c92a8]">
+          {rows.length} {rows.length === 1 ? "video" : "videos"}
+        </span>
+      </div>
+
       {/* Video table */}
       <div key={tab} className="tab-enter aero-card overflow-x-auto rounded-[14px]">
         {rows.length === 0 ? (
-          <div className="p-6 text-center text-[13px] text-[#8c92a8]">No videos yet.</div>
+          <div className="p-6 text-center text-[13px] text-[#8c92a8]">
+            {range.preset === "all" ? "No videos yet." : "No videos published in this date range."}
+          </div>
         ) : (
           <table className="w-full text-[13px]">
             <thead>

@@ -400,6 +400,23 @@ export class PostgresStore implements YanuStore {
       .where(eq(posts.id, id));
   }
 
+  async deleteScheduledPost(id: string): Promise<"deleted" | "not_found" | "started"> {
+    const db = getDb();
+    // Targets cascade with the post.
+    const rows = await db
+      .delete(posts)
+      .where(
+        and(
+          eq(posts.id, id),
+          sql`not exists (select 1 from ${postTargets} where ${postTargets.postId} = ${posts.id} and ${postTargets.status} <> 'scheduled')`,
+        ),
+      )
+      .returning({ id: posts.id });
+    if (rows.length > 0) return "deleted";
+    const exists = await db.select({ id: posts.id }).from(posts).where(eq(posts.id, id)).limit(1);
+    return exists.length > 0 ? "started" : "not_found";
+  }
+
   async updatePostTarget(
     targetId: string,
     patch: UpdatePostTargetPatch,

@@ -9,6 +9,7 @@ import {
   MessageSquare,
   RefreshCw,
   Send,
+  Trash2,
 } from "lucide-react";
 import type { Platform } from "@/lib/store/types";
 import { PlatformBadge } from "@/components/ui/platform-badge";
@@ -95,6 +96,8 @@ export function PostsWorkspace() {
   const [includeRemote, setIncludeRemote] = useState(true);
   const [remotePage, setRemotePage] = useState(1);
   const [clearing, setClearing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<SelectedItem | null>(null);
 
@@ -140,6 +143,24 @@ export function PostsWorkspace() {
       await loadPosts();
     } finally {
       setClearing(false);
+    }
+  }
+
+  async function handleDeleteScheduled(post: StudioPostView) {
+    if (!window.confirm(`Delete the scheduled post "${post.title || post.description}"? It will not be published anywhere.`)) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const res = await fetch(`/api/v1/posts/${post.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setDeleteError(data.error ?? "Could not delete the post");
+        return;
+      }
+      setSelected(null);
+      await loadPosts();
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -389,7 +410,10 @@ export function PostsWorkspace() {
                 <button
                   key={post.id}
                   type="button"
-                  onClick={() => setSelected({ kind: "studio", post })}
+                  onClick={() => {
+                    setDeleteError(null);
+                    setSelected({ kind: "studio", post });
+                  }}
                   className={`w-full rounded-[14px] border p-4 text-left transition-colors duration-150 ${
                     isSelected
                       ? "border-[rgba(86,91,112,0.26)] bg-[#eef0f7]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
@@ -500,11 +524,28 @@ export function PostsWorkspace() {
         {selected ? (
           <div className="flex h-full flex-col">
             <div className="border-b border-[rgba(64,68,87,0.08)] pb-4">
-              <h2 className="text-[16px] font-medium text-[#34384a]">
-                {selected.kind === "studio"
-                  ? selected.post.title || selected.post.description
-                  : selected.post.title}
-              </h2>
+              <div className="flex items-start justify-between gap-3">
+                <h2 className="text-[16px] font-medium text-[#34384a]">
+                  {selected.kind === "studio"
+                    ? selected.post.title || selected.post.description
+                    : selected.post.title}
+                </h2>
+                {/* Only while nothing has started publishing; the server re-checks this atomically. */}
+                {selected.kind === "studio" &&
+                selected.post.targets.length > 0 &&
+                selected.post.targets.every((t) => t.status === "scheduled") ? (
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => void handleDeleteScheduled(selected.post)}
+                    className="aero-btn-secondary flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] px-3 text-[12px] text-[#b83c44] disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span>{deleting ? "Deleting" : "Delete scheduled post"}</span>
+                  </button>
+                ) : null}
+              </div>
+              {deleteError ? <p className="mt-1 text-[12px] text-[#b83c44]">{deleteError}</p> : null}
               <div className="mt-2 flex flex-wrap gap-3 text-[12px]">
                 {selected.kind === "studio" ? (
                   selected.post.targets.map((t) =>
