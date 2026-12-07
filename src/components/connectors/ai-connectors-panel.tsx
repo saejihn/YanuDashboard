@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Check, Copy, Plus, Trash2 } from "lucide-react";
 import type { ApiScope } from "@/lib/auth";
+import { buildAgentPrompt } from "@/lib/ui/agent-prompt";
 
 interface ApiKeyItem {
   id: string;
@@ -91,6 +92,8 @@ export function AiConnectorsPanel() {
     null,
     2,
   );
+
+  const agentPrompt = buildAgentPrompt(origin, keyPlaceholder);
 
   const stdioMcpSnippet = JSON.stringify(
     {
@@ -297,6 +300,38 @@ export function AiConnectorsPanel() {
             </pre>
           </div>
         </div>
+      </div>
+
+      {/* Any agent: a plain-language prompt with the REST API and key */}
+      <div className="aero-card space-y-3 rounded-[18px] p-5">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-[15px] font-medium text-[#34384a]">Prompt for any AI agent</h2>
+            <p className="mt-0.5 text-[13px] text-[#8c92a8]">
+              For ChatGPT, Gemini or any agent that can make web requests. Paste it at the start of a chat.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => copyText("agent-prompt", agentPrompt)}
+            className="inline-flex shrink-0 items-center gap-1 text-[12px] text-[#565b70] hover:underline"
+          >
+            {copiedId === "agent-prompt" ? (
+              <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
+            ) : (
+              <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+            )}
+            <span>{copiedId === "agent-prompt" ? "Copied" : "Copy prompt"}</span>
+          </button>
+        </div>
+        <p className="text-[12px] text-[#9e621f]">
+          {newlyCreatedKey
+            ? "This prompt contains your new API key. Only paste it into agents you trust, and revoke the key above if it leaks."
+            : "Generate an API key above to fill it in here (keys are shown only once). Until then the prompt has a placeholder."}
+        </p>
+        <pre className="aero-well max-h-[420px] overflow-auto whitespace-pre-wrap rounded-[12px] p-3.5 font-mono-tabular text-[12px] leading-5 text-[#2d4156]">
+          {agentPrompt}
+        </pre>
       </div>
     </div>
   );
