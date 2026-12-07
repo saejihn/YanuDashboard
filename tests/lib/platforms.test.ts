@@ -483,10 +483,22 @@ describe("adapter status, metrics and management", () => {
     expect(LONE_SURROGATE.test(yt.title ?? "")).toBe(false);
   });
 
+  it("Facebook views use the video's Views count (what Facebook shows), falling back to Reels plays", async () => {
+    routeFetch([
+      [/\/v1\?fields=/, () => json({ id: "v1", views: 5011, likes: { summary: { total_count: 1 } } })],
+      [/\/v1\/video_insights\?/, () => json({ data: [{ name: "blue_reels_play_count", values: [{ value: 3772 }] }] })],
+      [/\/v2\?fields=/, () => json({ id: "v2", likes: { summary: { total_count: 1 } } })],
+      [/\/v2\/video_insights\?/, () => json({ data: [{ name: "blue_reels_play_count", values: [{ value: 40 }] }] })],
+    ]);
+    const out = await facebookAdapter.getVideoMetrics!(makeAccount("facebook", { pageId: "p1" }), ["v1", "v2"]);
+    expect(out.v1.views).toBe(5011);
+    expect(out.v2.views).toBe(40);
+  });
+
   it("Facebook getVideoMetrics reads likes and comments from the video and tolerates missing read_insights", async () => {
     routeFetch([
       [/video_insights\?/, () => json({ error: { code: 200, message: "read_insights permission missing" } }, 403)],
-      [/\/v1\?fields=likes\.summary\(true\)/, () =>
+      [/\/v1\?fields=views,likes\.summary\(true\)/, () =>
         json({ likes: { data: [], summary: { total_count: 14 } }, comments: { data: [], summary: { total_count: 2 } }, id: "v1" })],
     ]);
     const out = await facebookAdapter.getVideoMetrics!(makeAccount("facebook", { pageId: "p1" }), ["v1"]);

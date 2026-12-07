@@ -97,6 +97,33 @@ describe("metrics service", () => {
     expect(dash.shareOfViews.map((s) => s.platform).sort()).toEqual(["instagram", "youtube"]);
   });
 
+  it("puts the same video uploaded separately to each platform on one row", async () => {
+    const store = setupSeededStore();
+    const v = (platform: Platform, id: string, title: string, day: string) => ({
+      platform, remotePostId: id, title, caption: "", remoteUrl: `https://example.com/${id}`, thumbnailUrl: null, publishedAt: new Date(`${day}T12:00:00Z`),
+    });
+    await store.upsertTrackedVideos([
+      v("youtube", "y1", "He Wore a Gas Mask on His Bike and Broke Enigma #shorts #history", "2026-11-21"),
+      v("facebook", "f1", "He Wore a Gas Mask on His Bike… and Broke Enigma 🚲", "2026-11-20"),
+      v("instagram", "i1", "He Wore a Gas Mask on His Bike… and Broke Enigma #reels", "2026-11-22"),
+      // same title, but weeks apart: a different upload
+      v("instagram", "i2", "He Wore a Gas Mask on His Bike… and Broke Enigma #reels", "2026-10-01"),
+      // a second YouTube copy can't share the row with y1
+      v("youtube", "y2", "He Wore a Gas Mask on His Bike and Broke Enigma", "2026-11-21"),
+      v("facebook", "f2", "Something else entirely about bikes", "2026-11-21"),
+    ]);
+    await refreshMetrics(stubs({}));
+    const dash = await getMetricsDashboard();
+    const has = (id: string) => dash.rows.filter((r) => Object.values(r.perPlatform).some((c) => c.remotePostId === id));
+    const merged = has("y1")[0];
+    expect(Object.keys(merged.perPlatform).sort()).toEqual(["facebook", "instagram", "youtube"]);
+    expect(merged.perPlatform.facebook!.remotePostId).toBe("f1");
+    expect(merged.perPlatform.instagram!.remotePostId).toBe("i1");
+    expect(merged.totalViews).toBe(30);
+    expect(merged.publishedAt.slice(0, 10)).toBe("2026-11-20");
+    for (const lone of ["i2", "y2", "f2"]) expect(Object.keys(has(lone)[0].perPlatform)).toHaveLength(1);
+  });
+
   it("prefers account-level totals over video sums", async () => {
     setupSeededStore();
     await refreshMetrics(stubs({ youtube: { video: { views: 10 }, account: { lifetime: { views: 5000 } } } }));

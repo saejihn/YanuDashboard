@@ -400,20 +400,23 @@ export const facebookAdapter: PlatformAdapter = {
       const vid = encodeURIComponent(id);
       const [counts, plays] = await Promise.all([
         graphFetch<{
+          views?: number;
           likes?: { summary?: { total_count?: number } };
           comments?: { summary?: { total_count?: number } };
         }>(
-          `${GRAPH_BASE}/${vid}?fields=likes.summary(true).limit(0),comments.summary(true).limit(0)&access_token=${token}`,
+          `${GRAPH_BASE}/${vid}?fields=views,likes.summary(true).limit(0),comments.summary(true).limit(0)&access_token=${token}`,
         ),
         graphFetch<{ data?: Parameters<typeof sumInsights>[0] }>(
           `${GRAPH_BASE}/${vid}/video_insights?metric=blue_reels_play_count&access_token=${token}`,
         ),
       ]);
+      const reelPlays = plays.ok ? pickMetrics(sumInsights(plays.data?.data), { views: "blue_reels_play_count" }) : {};
       out[id] = {
         // Video nodes expose likes, not reactions (reactions is a Post edge).
         likes: counts.data?.likes?.summary?.total_count,
         comments: counts.data?.comments?.summary?.total_count,
-        ...(plays.ok ? pickMetrics(sumInsights(plays.data?.data), { views: "blue_reels_play_count" }) : {}),
+        // `views` is the count Facebook itself shows; Reels plays is older and lower, and missing for some videos.
+        views: counts.data?.views ?? reelPlays.views,
       };
     });
     return out;

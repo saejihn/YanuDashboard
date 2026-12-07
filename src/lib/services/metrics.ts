@@ -144,6 +144,24 @@ function snapshotNear(rows: MetricSnapshotRow[], day: string): MetricSnapshotRow
   return rows.filter((r) => r.day <= day && r.day >= floor).sort((a, b) => b.day.localeCompare(a.day))[0];
 }
 
+/** Cross-posted copies are matched only when published this close together. */
+const SAME_VIDEO_WINDOW_MS = 5 * 86_400_000;
+
+/** Lowercase words only: hashtags, emoji and punctuation removed. */
+function normalizeTitle(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/#\S+/g, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/** Equal, or one is a cut-off start of the other (Facebook/Instagram titles are truncated captions). */
+function sameTitle(a: string, b: string): boolean {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 15 && long.startsWith(short);
+}
+
 export async function getMetricsDashboard(now: Date = new Date()): Promise<MetricsDashboard> {
   const store = getStore();
   const today = manilaDay(now);
@@ -210,21 +228,41 @@ export async function getMetricsDashboard(now: Date = new Date()): Promise<Metri
       totalViews: null,
     });
   }
-  for (const v of await store.listTrackedVideos({ includeRemoved: true })) {
-    if (seen.has(`${v.platform}|${v.remotePostId}`)) continue;
+  // A video uploaded separately to each platform (outside the dashboard) is one row when titles match
+  // and the uploads are close in time; each platform appears at most once per row.
+  const external = (await store.listTrackedVideos({ includeRemoved: true }))
+    .filter((v) => !seen.has(`${v.platform}|${v.remotePostId}`))
+    .sort((a, b) => a.publishedAt.getTime() - b.publishedAt.getTime());
+  const groups: Array<{ title: string; videos: typeof external }> = [];
+  for (const v of external) {
+    const title = normalizeTitle(v.title || v.caption);
+    const group = groups.find(
+      (g) =>
+        !g.videos.some((o) => o.platform === v.platform) &&
+        Math.abs(g.videos[0].publishedAt.getTime() - v.publishedAt.getTime()) <= SAME_VIDEO_WINDOW_MS &&
+        sameTitle(g.title, title),
+    );
+    if (group) group.videos.push(v);
+    else groups.push({ title, videos: [v] });
+  }
+  for (const { videos } of groups) {
+    // YouTube titles carry the fewest hashtags/emoji, so they read best.
+    const named = videos.find((v) => v.platform === "youtube") ?? videos[0];
+    const perPlatform: MetricsDashboard["rows"][number]["perPlatform"] = {};
+    for (const v of videos) {
+      perPlatform[v.platform] = {
+        remotePostId: v.remotePostId,
+        remoteUrl: v.remoteUrl,
+        status: v.status,
+        metrics: latestBy.get(`${v.platform}|${v.remotePostId}`) ?? {},
+      };
+    }
     rows.push({
-      key: `${v.platform}:${v.remotePostId}`,
-      title: v.title || v.caption || "Untitled video",
-      thumbnailUrl: v.thumbnailUrl,
-      publishedAt: v.publishedAt.toISOString(),
-      perPlatform: {
-        [v.platform]: {
-          remotePostId: v.remotePostId,
-          remoteUrl: v.remoteUrl,
-          status: v.status,
-          metrics: latestBy.get(`${v.platform}|${v.remotePostId}`) ?? {},
-        },
-      },
+      key: `${videos[0].platform}:${videos[0].remotePostId}`,
+      title: named.title || named.caption || "Untitled video",
+      thumbnailUrl: named.thumbnailUrl ?? videos.find((v) => v.thumbnailUrl)?.thumbnailUrl ?? null,
+      publishedAt: videos[0].publishedAt.toISOString(),
+      perPlatform,
       totalViews: null,
     });
   }
