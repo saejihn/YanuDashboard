@@ -250,6 +250,8 @@ export interface YanuStore {
   getPostWithTargets(id: string): Promise<PostWithDetails | null>;
   listPostsWithTargets(limit?: number): Promise<PostWithDetails[]>;
   updatePostStatus(id: string, status: PostStatus): Promise<void>;
+  /** Deletes the post only while every target is still "scheduled", in one step, so it can't race the publisher. */
+  deleteScheduledPost(id: string): Promise<"deleted" | "not_found" | "started">;
   updatePostTarget(
     targetId: string,
     patch: UpdatePostTargetPatch,

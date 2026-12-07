@@ -12,6 +12,7 @@ import {
   postPendingFirstComments,
   processDueScheduledTargets,
   retryFirstComment,
+  deleteScheduledPost,
 } from "@/lib/services/publish";
 import { createDemoAdapter } from "@/lib/platforms/demo";
 import type { PlatformAdapter } from "@/lib/platforms/types";
@@ -278,6 +279,41 @@ describe("publish service", () => {
         (t) => t.scheduledAt?.toISOString() === futureIso,
       ),
     ).toBe(true);
+  });
+
+  describe("deleteScheduledPost", () => {
+    async function scheduled(store: LocalDemoStore, storageKey: string | null = "reels/sched.mp4") {
+      const media = await store.createMediaAsset({
+        filename: "s.mp4", mimeType: "video/mp4", sizeBytes: 1, durationSec: 5, width: 1080, height: 1920,
+        storageKey, publicUrl: "https://cdn.example.com/s.mp4", thumbnailUrl: null,
+      });
+      return createAndStartPublish({
+        mediaAssetId: media.id, title: "Later", description: "", hashtags: [], platforms: ["youtube", "facebook"],
+        scheduledAt: new Date(Date.now() + 3_600_000).toISOString(),
+      });
+    }
+
+    it("deletes a post whose targets are all still scheduled, and its staged video", async () => {
+      const store = setupDemoStore();
+      const post = await scheduled(store);
+      const cleaned: string[] = [];
+      await deleteScheduledPost(post.id, { onCleanupMedia: async (k) => void cleaned.push(k) });
+      expect(await store.getPostWithTargets(post.id)).toBeNull();
+      expect(cleaned).toEqual(["reels/sched.mp4"]);
+    });
+
+    it("refuses once any platform has started publishing, and keeps the post", async () => {
+      const store = setupDemoStore();
+      const post = await scheduled(store);
+      await store.updatePostTarget(post.targets[0].id, { status: "pending" });
+      await expect(deleteScheduledPost(post.id)).rejects.toThrow(/already started/i);
+      expect(await store.getPostWithTargets(post.id)).not.toBeNull();
+    });
+
+    it("reports a missing post", async () => {
+      setupDemoStore();
+      await expect(deleteScheduledPost("00000000-0000-0000-0000-000000000000")).rejects.toThrow(/not found/i);
+    });
   });
 
   it("hard-blocks publishing to an account marked Never post in metadata.blockedAccountIds", async () => {
