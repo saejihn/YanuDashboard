@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inPublishedRange } from "@/lib/ui/date-range";
+import { inPublishedRange, rangeTotals } from "@/lib/ui/date-range";
 
 // 2026-12-07 10:00 in Manila
 const now = new Date("2026-12-07T02:00:00Z");
@@ -24,5 +24,38 @@ describe("inPublishedRange", () => {
   it("an open-ended custom side does not filter", () => {
     expect(inPublishedRange("2020-01-01T00:00:00Z", { preset: "custom", to: "2026-12-01" }, now)).toBe(true);
     expect(inPublishedRange("2026-12-05T00:00:00Z", { preset: "custom", from: "2026-12-01" }, now)).toBe(true);
+  });
+});
+
+describe("rangeTotals", () => {
+  const cell = (views: number | undefined, likes?: number, status: "live" | "removed" = "live") => ({
+    remotePostId: "x",
+    remoteUrl: null,
+    status,
+    metrics: { views, likes },
+  });
+  const rows = [
+    { perPlatform: { youtube: cell(100, 5), facebook: cell(50) } },
+    { perPlatform: { youtube: cell(10, 1, "removed") } },
+    { perPlatform: { instagram: cell(undefined, 3) } },
+  ];
+
+  it("sums the given rows per metric, skipping removed copies, and counts live videos", () => {
+    const t = rangeTotals(rows, "all");
+    expect(t.views).toBe(150);
+    expect(t.likes).toBe(8);
+    expect(t.comments).toBeNull();
+    expect(t.videosLive).toBe(3);
+    expect(t.share).toEqual([
+      { platform: "youtube", views: 100 },
+      { platform: "facebook", views: 50 },
+    ]);
+  });
+
+  it("limits to one platform on its tab", () => {
+    const t = rangeTotals(rows, "youtube");
+    expect(t.views).toBe(100);
+    expect(t.likes).toBe(5);
+    expect(t.videosLive).toBe(1);
   });
 });
