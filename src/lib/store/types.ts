@@ -10,6 +10,9 @@ export const ALL_PLATFORMS: Platform[] = [
   "tiktok",
 ];
 
+/** Target statuses that will never touch the staged video again. */
+export const TERMINAL_TARGET_STATUSES: readonly string[] = ["published", "inbox_draft", "failed", "removed"];
+
 export type AccountStatus = "connected" | "expired" | "error";
 export type PostSource = "web" | "mcp" | "api";
 export type PostStatus =
@@ -242,6 +245,8 @@ export interface YanuStore {
   createMediaAsset(input: CreateMediaAssetInput): Promise<MediaAssetRecord>;
   getMediaAsset(id: string): Promise<MediaAssetRecord | null>;
   markMediaAssetCleanedUp(id: string): Promise<void>;
+  /** True when a post other than exceptPostId still has a target that will publish this media. */
+  isMediaAssetInUse(mediaAssetId: string, exceptPostId: string): Promise<boolean>;
 
   createPostWithTargets(
     postInput: CreatePostInput,

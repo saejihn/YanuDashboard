@@ -10,6 +10,7 @@ import {
 } from "@/lib/platforms/formatter";
 import type { PlatformAdapter } from "@/lib/platforms/types";
 import { getStore } from "@/lib/store";
+import { TERMINAL_TARGET_STATUSES } from "@/lib/store/types";
 import {
   PRIMARY_PLATFORMS,
   type Platform,
@@ -44,12 +45,7 @@ export interface ExecutionOptions {
   onCleanupMedia?: (storageKey: string) => Promise<void>;
 }
 
-const TERMINAL_TARGET_STATUSES = new Set([
-  "published",
-  "inbox_draft",
-  "failed",
-  "removed",
-]);
+const TERMINAL_STATUS_SET = new Set(TERMINAL_TARGET_STATUSES);
 
 function computeAggregatePostStatus(allTargets: PostTargetRecord[]): PostStatus {
   if (allTargets.length === 0) return "draft";
@@ -142,8 +138,9 @@ async function maybeCleanupStagedMedia(
   if (!post.media?.storageKey || post.media.cleanedUpAt) return;
   const allTerminal =
     post.targets.length > 0 &&
-    post.targets.every((t) => TERMINAL_TARGET_STATUSES.has(t.status));
+    post.targets.every((t) => TERMINAL_STATUS_SET.has(t.status));
   if (!allTerminal) return;
+  if (await getStore().isMediaAssetInUse(post.media.id, post.id)) return;
 
   const cleanup = onCleanupMedia ?? deleteStagedMedia;
   try {
@@ -166,6 +163,7 @@ export async function deleteScheduledPost(
   if (outcome === "started") throw new Error("This post has already started publishing and can't be deleted here");
   if (post?.media?.storageKey && !post.media.cleanedUpAt) {
     try {
+      if (await store.isMediaAssetInUse(post.media.id, post.id)) return;
       await (opts?.onCleanupMedia ?? deleteStagedMedia)(post.media.storageKey);
       await store.markMediaAssetCleanedUp(post.media.id);
     } catch {
@@ -180,6 +178,13 @@ export async function createAndStartPublish(
   const store = getStore();
 
   let mediaAssetId = input.mediaAssetId;
+  if (mediaAssetId) {
+    const media = await store.getMediaAsset(mediaAssetId);
+    if (!media) throw new Error("Media asset not found");
+    if (media.cleanedUpAt) {
+      throw new Error("This video was already cleared from storage. Upload the video again.");
+    }
+  }
   if (!mediaAssetId) {
     if (!input.videoUrl) {
       throw new Error("Either mediaAssetId or videoUrl is required");

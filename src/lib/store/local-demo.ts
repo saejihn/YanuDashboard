@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { encryptToken, verifyHashTimingSafe } from "@/lib/crypto";
+import { TERMINAL_TARGET_STATUSES } from "./types";
 import type {
   ApiKeyRecord,
   CreateApiKeyInput,
@@ -439,6 +440,14 @@ export class LocalDemoStore implements YanuStore {
       item.cleanedUpAt = new Date();
       this.writeState(state);
     }
+  }
+
+  async isMediaAssetInUse(mediaAssetId: string, exceptPostId: string): Promise<boolean> {
+    const state = this.readState();
+    const postIds = new Set(
+      state.posts.filter((p) => p.mediaAssetId === mediaAssetId && p.id !== exceptPostId).map((p) => p.id),
+    );
+    return state.targets.some((t) => postIds.has(t.postId) && !TERMINAL_TARGET_STATUSES.includes(t.status));
   }
 
   async createPostWithTargets(
