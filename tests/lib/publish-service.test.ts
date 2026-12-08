@@ -310,6 +310,42 @@ describe("publish service", () => {
       expect(await store.getPostWithTargets(post.id)).not.toBeNull();
     });
 
+    it("keeps the staged video when another post still needs it", async () => {
+      const store = setupDemoStore();
+      const keep = await scheduled(store);
+      const dup = await createAndStartPublish({
+        mediaAssetId: keep.mediaAssetId, title: "Dup", description: "", hashtags: [], platforms: ["youtube"],
+        scheduledAt: new Date(Date.now() + 3_600_000).toISOString(),
+      });
+      const cleaned: string[] = [];
+      await deleteScheduledPost(dup.id, { onCleanupMedia: async (k) => void cleaned.push(k) });
+      expect(cleaned).toEqual([]);
+      expect((await store.getMediaAsset(keep.mediaAssetId))?.cleanedUpAt).toBeNull();
+    });
+
+    it("does not free the video when a post publishes while another using it is still scheduled", async () => {
+      const store = setupDemoStore();
+      const later = await scheduled(store);
+      const now = await createAndStartPublish({
+        mediaAssetId: later.mediaAssetId, title: "Now", description: "", hashtags: [], platforms: ["youtube"],
+      });
+      const cleaned: string[] = [];
+      const done = await executePostTargets(now.id, { onCleanupMedia: async (k) => void cleaned.push(k) });
+      expect(done?.targets.every((t) => t.status === "published")).toBe(true);
+      expect(cleaned).toEqual([]);
+    });
+
+    it("refuses to create a post from a video that was already cleaned up", async () => {
+      const store = setupDemoStore();
+      const post = await scheduled(store);
+      await store.markMediaAssetCleanedUp(post.mediaAssetId);
+      await expect(
+        createAndStartPublish({
+          mediaAssetId: post.mediaAssetId, title: "Again", description: "", hashtags: [], platforms: ["youtube"],
+        }),
+      ).rejects.toThrow(/upload the video again/i);
+    });
+
     it("reports a missing post", async () => {
       setupDemoStore();
       await expect(deleteScheduledPost("00000000-0000-0000-0000-000000000000")).rejects.toThrow(/not found/i);

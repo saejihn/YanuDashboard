@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, notInArray, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   apiKeys,
@@ -10,6 +10,7 @@ import {
   postTargets,
   trackedVideos,
 } from "@/db/schema";
+import { TERMINAL_TARGET_STATUSES } from "./types";
 import { verifyHashTimingSafe } from "@/lib/crypto";
 import type { ApiScope } from "@/lib/auth";
 import type {
@@ -265,6 +266,23 @@ export class PostgresStore implements YanuStore {
       .update(mediaAssets)
       .set({ cleanedUpAt: new Date() })
       .where(eq(mediaAssets.id, id));
+  }
+
+  async isMediaAssetInUse(mediaAssetId: string, exceptPostId: string): Promise<boolean> {
+    const db = getDb();
+    const rows = await db
+      .select({ id: postTargets.id })
+      .from(postTargets)
+      .innerJoin(posts, eq(posts.id, postTargets.postId))
+      .where(
+        and(
+          eq(posts.mediaAssetId, mediaAssetId),
+          ne(posts.id, exceptPostId),
+          notInArray(postTargets.status, [...TERMINAL_TARGET_STATUSES]),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
   }
 
   async createPostWithTargets(
