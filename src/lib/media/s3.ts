@@ -86,6 +86,31 @@ export async function deleteStagedMedia(storageKey: string): Promise<void> {
   );
 }
 
+/** Storage keys createPresignedUpload issues; anything else could point cleanup at another file. */
+export const STAGED_KEY_PATTERN = /^reels\/\d+-[0-9a-f]{8}-[A-Za-z0-9._-]{1,120}$/;
+
+function isPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+    return true;
+  }
+  if (host.includes(":")) {
+    // IPv6 literal: loopback, unspecified, unique-local, link-local, IPv4-mapped
+    return host === "::1" || host === "::" || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || host.startsWith("::ffff:");
+  }
+  const m = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return (
+    a === 0 || a === 10 || a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
+// shortcut: checks the URL text only, not what the hostname resolves to (DNS rebinding); resolve-and-pin if keys are ever shared with untrusted parties.
 export function validatePublicVideoUrl(raw: string): string {
   let parsed: URL;
   try {
@@ -93,8 +118,11 @@ export function validatePublicVideoUrl(raw: string): string {
   } catch {
     throw new Error("videoUrl must be a valid HTTPS URL");
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new Error("videoUrl must use http or https");
+  if (parsed.protocol !== "https:") {
+    throw new Error("videoUrl must use https");
+  }
+  if (isPrivateHost(parsed.hostname)) {
+    throw new Error("videoUrl must point to a public host");
   }
   return parsed.toString();
 }

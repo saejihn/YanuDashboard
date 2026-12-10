@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { authorizeRequest } from "@/lib/api-guard";
-import { validatePublicVideoUrl } from "@/lib/media/s3";
+import { STAGED_KEY_PATTERN, validatePublicVideoUrl } from "@/lib/media/s3";
 import { getStore } from "@/lib/store";
 
 const completeSchema = z.object({
@@ -11,7 +11,7 @@ const completeSchema = z.object({
   durationSec: z.number().int().nonnegative().nullable().optional(),
   width: z.number().int().positive().nullable().optional(),
   height: z.number().int().positive().nullable().optional(),
-  storageKey: z.string().nullable().optional(),
+  storageKey: z.string().regex(STAGED_KEY_PATTERN, "Unknown storage key").nullable().optional(),
   publicUrl: z.string().min(1),
   thumbnailUrl: z.string().nullable().optional(),
 });

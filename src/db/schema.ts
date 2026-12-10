@@ -170,3 +170,10 @@ export const metricSnapshots = pgTable(
   },
   (t) => [primaryKey({ columns: [t.platform, t.subject, t.day] })],
 );
+
+/** Failed owner logins per client IP, for the login lockout. */
+export const loginAttempts = pgTable("login_attempts", {
+  key: text("key").primaryKey(),
+  failures: integer("failures").notNull().default(0),
+  windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+});

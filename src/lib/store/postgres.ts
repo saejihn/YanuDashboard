@@ -2,6 +2,7 @@ import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, notInArray
 import { getDb } from "@/db";
 import {
   apiKeys,
+  loginAttempts,
   mediaAssets,
   metricLatest,
   metricSnapshots,
@@ -706,6 +707,29 @@ export class PostgresStore implements YanuStore {
       .update(apiKeys)
       .set({ lastUsedAt: new Date() })
       .where(eq(apiKeys.id, id));
+  }
+
+  async countLoginAttempt(key: string, windowMs: number): Promise<number> {
+    const db = getDb();
+    const now = new Date();
+    const windowFloor = new Date(now.getTime() - windowMs);
+    const [row] = await db
+      .insert(loginAttempts)
+      .values({ key, failures: 1, windowStart: now })
+      .onConflictDoUpdate({
+        target: loginAttempts.key,
+        set: {
+          failures: sql`case when ${loginAttempts.windowStart} < ${windowFloor} then 1 else ${loginAttempts.failures} + 1 end`,
+          windowStart: sql`case when ${loginAttempts.windowStart} < ${windowFloor} then ${now} else ${loginAttempts.windowStart} end`,
+        },
+      })
+      .returning({ failures: loginAttempts.failures });
+    return row?.failures ?? 1;
+  }
+
+  async clearLoginAttempts(key: string): Promise<void> {
+    const db = getDb();
+    await db.delete(loginAttempts).where(eq(loginAttempts.key, key));
   }
 
   async revokeApiKey(id: string): Promise<void> {

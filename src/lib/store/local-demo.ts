@@ -332,6 +332,9 @@ function buildSeedState(): SerializedStore {
 }
 
 export class LocalDemoStore implements YanuStore {
+  // Local dev only: in memory is enough.
+  private loginAttempts = new Map<string, { failures: number; windowStart: number }>();
+
   private readonly filePath: string;
   private readonly seedIfMissing: boolean;
 
@@ -735,6 +738,21 @@ export class LocalDemoStore implements YanuStore {
       key.lastUsedAt = new Date();
       this.writeState(state);
     }
+  }
+
+  async countLoginAttempt(key: string, windowMs: number): Promise<number> {
+    const now = Date.now();
+    const cur = this.loginAttempts.get(key);
+    const next =
+      cur && cur.windowStart >= now - windowMs
+        ? { failures: cur.failures + 1, windowStart: cur.windowStart }
+        : { failures: 1, windowStart: now };
+    this.loginAttempts.set(key, next);
+    return next.failures;
+  }
+
+  async clearLoginAttempts(key: string): Promise<void> {
+    this.loginAttempts.delete(key);
   }
 
   async revokeApiKey(id: string): Promise<void> {

@@ -3,10 +3,13 @@ import { z } from "zod";
 import { authorizeRequest } from "@/lib/api-guard";
 import { createPresignedUpload } from "@/lib/media/s3";
 
+const MAX_UPLOAD_BYTES = 4 * 1024 ** 3;
+
 const presignSchema = z.object({
   filename: z.string().trim().min(1).max(200),
-  mimeType: z.string().trim().default("video/mp4"),
-  sizeBytes: z.number().int().nonnegative().default(0),
+  mimeType: z.string().trim().regex(/^video\//, "Only video uploads are allowed").default("video/mp4"),
+  // Signed into the upload URL, so storage rejects anything bigger than declared.
+  sizeBytes: z.number().int().positive().max(MAX_UPLOAD_BYTES, "Video is larger than 4 GB"),
 });
 
 export async function POST(req: Request) {
