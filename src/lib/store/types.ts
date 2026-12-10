@@ -281,6 +281,10 @@ export interface YanuStore {
   listMetricSnapshots(sinceDay: string): Promise<MetricSnapshotRow[]>;
   pruneMetricSnapshots(beforeDay: string): Promise<number>;
 
+  /** Atomically counts one login attempt for key within windowMs; returns the count including this one. */
+  countLoginAttempt(key: string, windowMs: number): Promise<number>;
+  clearLoginAttempts(key: string): Promise<void>;
+
   createApiKey(input: CreateApiKeyInput): Promise<ApiKeyRecord>;
   listApiKeys(): Promise<ApiKeyRecord[]>;
   findActiveApiKeyByRaw(raw: string): Promise<ApiKeyRecord | null>;

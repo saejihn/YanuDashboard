@@ -19,8 +19,10 @@ async function verifySessionEdge(value: string | undefined): Promise<boolean> {
   const expiresAt = Number(parts[1]);
   if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return false;
 
-  const secret =
-    process.env.SESSION_SECRET?.trim() || DEFAULT_DEV_SESSION_SECRET;
+  const configured = process.env.SESSION_SECRET?.trim();
+  // The dev default is public in the repo: never accept it in production.
+  if (!configured && process.env.VERCEL_ENV === "production") return false;
+  const secret = configured || DEFAULT_DEV_SESSION_SECRET;
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(secret),
@@ -34,7 +36,12 @@ async function verifySessionEdge(value: string | undefined): Promise<boolean> {
     new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
   );
   const expected = toBase64Url(new Uint8Array(sigBuf));
-  return expected === parts[2];
+  // Constant-time compare (no node:crypto on the edge runtime).
+  const actual = parts[2];
+  if (actual.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ actual.charCodeAt(i);
+  return diff === 0;
 }
 
 export async function middleware(request: NextRequest) {

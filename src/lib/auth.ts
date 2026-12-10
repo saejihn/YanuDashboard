@@ -63,6 +63,13 @@ export function requireOwnerSession(req: Request, secret?: string): boolean {
   return verifyOwnerSessionCookieValue(cookies[OWNER_SESSION_COOKIE], secret);
 }
 
+/** Constant-time string comparison for secrets. */
+export function safeEqual(a: string, b: string): boolean {
+  const x = Buffer.from(a, "utf8");
+  const y = Buffer.from(b, "utf8");
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
 export function verifyOwnerPassword(
   candidate: string,
   expectedPassword?: string,

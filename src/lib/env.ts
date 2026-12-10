@@ -34,6 +34,16 @@ const DEFAULT_DEV_ENCRYPTION_KEY =
 const DEFAULT_DEV_SESSION_SECRET =
   "yanu-local-dev-session-secret-replace-in-production";
 
+/** In production a missing secret must stop the app: the dev defaults are public in the repo. */
+function secretEnv(name: string, devDefault: string): string {
+  const value = process.env[name]?.trim();
+  if (value) return value;
+  if (process.env.VERCEL_ENV === "production") {
+    throw new Error(`${name} must be set in production`);
+  }
+  return devDefault;
+}
+
 export function getEnv(): AppEnv {
   const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
   const demoFlag = process.env.DEMO_MODE?.trim().toLowerCase();
@@ -42,11 +52,9 @@ export function getEnv(): AppEnv {
 
   return {
     appUrl: (process.env.NEXT_PUBLIC_APP_URL?.trim() || "http://localhost:3000").replace(/\/+$/, ""),
-    ownerPassword: process.env.OWNER_PASSWORD?.trim() || "changeme-local-dev",
-    sessionSecret:
-      process.env.SESSION_SECRET?.trim() || DEFAULT_DEV_SESSION_SECRET,
-    tokenEncryptionKey:
-      process.env.TOKEN_ENCRYPTION_KEY?.trim() || DEFAULT_DEV_ENCRYPTION_KEY,
+    ownerPassword: secretEnv("OWNER_PASSWORD", "changeme-local-dev"),
+    sessionSecret: secretEnv("SESSION_SECRET", DEFAULT_DEV_SESSION_SECRET),
+    tokenEncryptionKey: secretEnv("TOKEN_ENCRYPTION_KEY", DEFAULT_DEV_ENCRYPTION_KEY),
     cronSecret: process.env.CRON_SECRET?.trim() ?? "",
     demoMode,
     databaseUrl,

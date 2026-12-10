@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorizeRequest } from "@/lib/api-guard";
 import { getEnv } from "@/lib/env";
+import { safeEqual } from "@/lib/auth";
 import {
   advanceProcessingPosts,
   processDueScheduledTargets,
@@ -11,7 +12,7 @@ import { refreshMetrics } from "@/lib/services/metrics";
 async function isAuthorizedCronRequest(req: Request): Promise<boolean> {
   const { cronSecret } = getEnv();
   const authHeader = req.headers.get("authorization") ?? "";
-  if (cronSecret && authHeader === `Bearer ${cronSecret}`) {
+  if (cronSecret && safeEqual(authHeader, `Bearer ${cronSecret}`)) {
     return true;
   }
   const auth = await authorizeRequest(req, "posts:write");
